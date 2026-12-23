@@ -109,7 +109,7 @@ h1{margin:0;font-size:32px;font-weight:650;line-height:1.25;letter-spacing:-.022
 .prose hr{margin:40px 0;border:0;border-top:1px solid var(--line)}
 .prose img,.prose video{display:block;max-width:100%;height:auto;margin:24px 0;border:1px solid var(--line);border-radius:12px}
 .prose blockquote{margin:20px 0;padding:0 16px;border-left:2px solid var(--line);color:var(--fg2)}
-:not(pre)>code{padding:1.5px 5px;border:1px solid var(--line);border-radius:5px;background:var(--muted);font:.82em var(--mono);overflow-wrap:anywhere}
+:not(pre)>code{padding:1.5px 5px;border-radius:5px;background:var(--muted);font:.82em var(--mono);overflow-wrap:anywhere}
 .table{margin:24px 0;overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--card)}
 table{width:100%;border-collapse:collapse;font-size:14px;line-height:22px}
 th,td{padding:10px 14px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
@@ -187,7 +187,7 @@ figure.code:hover .copy,figure.code .copy:focus-visible,figure.code .copy.ok{opa
 .toc-title{display:flex;align-items:center;gap:8px;margin:0 0 10px;color:var(--fg2)}
 .toc ul,.toc-mini ul{margin:0;padding:0;list-style:none}
 .toc ul{position:relative}
-.toc svg{position:absolute;top:0;left:0;overflow:visible;fill:none;stroke-width:1;pointer-events:none}
+.toc ul svg{position:absolute;top:0;left:0;overflow:visible;fill:none;stroke-width:1;pointer-events:none}
 .toc .base{stroke:var(--line)}
 .toc .lit{stroke:var(--accent);stroke-width:1.5;clip-path:inset(0 -4px 100% -4px);transition:clip-path .2s}
 .toc a{display:block;padding:6px 0 6px 15px;color:var(--fg2);line-height:19px;overflow-wrap:anywhere;text-decoration:none;transition:color .15s}
