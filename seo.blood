@@ -1,0 +1,118 @@
+namespace bloodline
+
+// What search engines and link previews read: meta tags, structured data, the sitemap.
+
+/// Appends the tags that describe page `p`. Those that need the site's origin wait for `url`.
+pub fn meta_tags(mut o: std.bytes.Bytes, s: Site, p: Page) {
+    let about = if p.description.is_empty() { s.cfg.description } else { p.description }
+    let url = "${s.cfg.url}${page_url(s.cfg.base, p.slug)}"
+    property(mut o, "og:title", p.title)
+    property(mut o, "og:site_name", s.cfg.title)
+    property(mut o, "og:type", if p.slug.is_empty() { "website" } else { "article" })
+    if !about.is_empty() {
+        wrap(mut o, "<meta name=\"description\" content=\"", about, "\">")
+        property(mut o, "og:description", about)
+    }
+    if s.cfg.url.is_empty() { return }
+    wrap(mut o, "<link rel=\"canonical\" href=\"", url, "\">")
+    property(mut o, "og:url", url)
+    let image = full_url(s, if p.image.is_empty() { s.cfg.image } else { p.image })
+    if image.is_empty() {
+        o.push_str("<meta name=\"twitter:card\" content=\"summary\">")
+    } else {
+        property(mut o, "og:image", image)
+        o.push_str("<meta name=\"twitter:card\" content=\"summary_large_image\">")
+    }
+    json_ld(mut o, s, p, about, url, image)
+}
+
+priv fn property(mut o: std.bytes.Bytes, name: str, value: str) {
+    wrap(mut o, "<meta property=\"$name\" content=\"", value, "\">")
+}
+
+priv fn full_url(s: Site, href: str) -> str {
+    if href.starts_with("/") { "${s.cfg.url}$href" } else { href.clone() }
+}
+
+/// Structured data: the site on the home page; elsewhere the article and the way to it.
+priv fn json_ld(mut o: std.bytes.Bytes, s: Site, p: Page, about: str, url: str, image: str) {
+    let home = "${s.cfg.url}${s.cfg.base}"
+    let j = std.bytes.Bytes.new()
+    j.push_str("{\"@context\":\"https://schema.org\",\"@graph\":[{\"@type\":\"WebSite\",\"@id\":")
+    json_str(mut j, "$home#site")
+    json_field(mut j, "name", s.cfg.title)
+    json_field(mut j, "url", home)
+    if p.slug.is_empty() {
+        json_field(mut j, "description", about)
+        j.push_str("}]}")
+    } else {
+        j.push_str("},{\"@type\":\"TechArticle\"")
+        json_field(mut j, "headline", p.title)
+        json_field(mut j, "description", about)
+        json_field(mut j, "url", url)
+        json_field(mut j, "image", image)
+        json_field(mut j, "inLanguage", s.cfg.lang)
+        j.push_str(",\"isPartOf\":{\"@id\":")
+        json_str(mut j, "$home#site")
+        j.push_str("}},{\"@type\":\"BreadcrumbList\",\"itemListElement\":[")
+        crumb(mut j, 1, s.cfg.title, home)
+        let place: u64 = 2
+        for i in parents(s, p.slug) {
+            j.push_byte(',')
+            crumb(mut j, place, s.nav[i].label, "${s.cfg.url}${page_url(s.cfg.base, s.nav[i].slug)}")
+            place += 1
+        }
+        j.push_byte(',')
+        crumb(mut j, place, p.title, url)
+        j.push_str("]}]}")
+    }
+    // `<` could end the script early.
+    wrap_raw(mut o, "<script type=\"application/ld+json\">", (j.to_str() ?? "").replace("<", "\\u003c"), "</script>")
+}
+
+priv fn wrap_raw(mut o: std.bytes.Bytes, open: str, s: str, close: str) {
+    o.push_str(open)
+    o.push_str(s)
+    o.push_str(close)
+}
+
+/// Appends `,"key":"value"`, or nothing for an empty value.
+priv fn json_field(mut j: std.bytes.Bytes, key: str, value: str) {
+    if value.is_empty() { return }
+    j.push_str(",\"$key\":")
+    json_str(mut j, value)
+}
+
+priv fn crumb(mut j: std.bytes.Bytes, place: u64, name: str, url: str) {
+    j.push_str("{\"@type\":\"ListItem\",\"position\":$place")
+    json_field(mut j, "name", name)
+    json_field(mut j, "item", url)
+    j.push_byte('}')
+}
+
+/// The sidebar pages that page `slug` is nested under, outermost first.
+priv fn parents(s: Site, slug: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let at: u64 = 0
+    while at < s.nav.len() && !s.nav[at].is_page(slug) { at += 1 }
+    if at == s.nav.len() { return out }
+    let depth = s.nav[at].depth
+    while at > 0 && depth > 0 {
+        at -= 1
+        if s.nav[at].depth < depth {
+            depth = s.nav[at].depth
+            if s.nav[at].href.is_empty() { out.push(at) }
+        }
+    }
+    out.reverse()
+    out
+}
+
+/// The sitemap: every page in reading order.
+pub fn sitemap_xml(s: Site, order: [u64]) -> str {
+    let o = std.bytes.Bytes.with_capacity(8192)
+    o.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n")
+    for i in order { wrap(mut o, "<url><loc>", "${s.cfg.url}${page_url(s.cfg.base, s.pages[i].slug)}", "</loc></url>\n") }
+    o.push_str("</urlset>\n")
+    o.to_str() ?? ""
+}

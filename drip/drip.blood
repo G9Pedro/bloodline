@@ -1,0 +1,285 @@
+namespace drip
+
+// Blood running down a thread. A drop of `PARCELS` equal parcels hangs at the reading
+// position, and a thin film coats the part of the thread in view. Each parcel is pulled to
+// its place in the drop, the ones in front harder than the ones behind, so a moving drop
+// stretches, thins, breaks into beads and gathers again. Volume is never made or lost.
+//
+// Lengths are CSS pixels and times are seconds. `rows` holds three numbers for each row of
+// the canvas: where the thread is, how thick the liquid is, and how wet the row still is.
+
+/// Parcels in the drop; the first `TAIL` make its tail.
+pub const PARCELS: u64 = 36
+priv const TAIL: u64 = 9
+/// The parcel nearest the drop's centre.
+priv const MIDDLE: u64 = 22
+/// Length of a state slice: positions, speeds, then the film's two ends and their speeds,
+/// the way the drop is heading, and whether it has been placed.
+pub const STATE: u64 = 78
+priv const FILM: u64 = 72
+priv const HEADING: u64 = 76
+priv const PLACED: u64 = 77
+
+/// Space above and below the thread for the drop's round ends.
+pub const PAD: f32 = 8.0
+/// How far a parcel's liquid reaches along the thread: with its neighbours close, and at
+/// most. Past that a stretched drop breaks into beads.
+priv const NEAR: f32 = 1.1
+priv const FAR: f32 = 4.0
+/// The volume of a full parcel, as squared radius times reach.
+priv const PARCEL: f32 = 1.75
+/// The film's squared radius at rest.
+priv const COAT: f32 = 0.6
+priv const STEP: f32 = 0.004
+
+/// Lays the thread through `stops`, three numbers for each contents link: its x, top and
+/// bottom. Between links the thread eases from one x to the next.
+pub fn lay(mut rows: [f32], stops: [f32], scale: f32) {
+    let count = rows.len() / 3
+    let last = stops.len() / 3 - 1
+    let at: u64 = 0
+    for row in 0..count {
+        let y = height_of(row, scale)
+        while at < last && y >= stops[at * 3 + 4] { at += 1 }
+        let x = stops[at * 3]
+        rows[row] = if at == last {
+            x
+        } else {
+            std.f32.lerp(x, stops[at * 3 + 3], std.f32.smoothstep(stops[at * 3 + 2], stops[at * 3 + 4], y))
+        }
+        rows[count + row] = 0.0
+        rows[2 * count + row] = 0.0
+    }
+}
+
+priv fn height_of(row: u64, scale: f32) -> f32 {
+    (row.to_f32() + 0.5) / scale - PAD
+}
+
+/// Moves the liquid on by `dt` toward a film over `from..to` and a drop at `bead`. Returns
+/// how much it is still moving. With no time, or the first time, it is put there at rest.
+pub fn flow(mut s: [f32], from: f32, to: f32, bead: f32, dt: f32) -> f32 {
+    if dt <= 0.0 || s[PLACED] == 0.0 {
+        for k in 0..PARCELS {
+            s[k] = bead + place(k)
+            s[PARCELS + k] = 0.0
+        }
+        s[FILM] = from
+        s[FILM + 1] = to
+        s[FILM + 2] = 0.0
+        s[FILM + 3] = 0.0
+        s[HEADING] = 0.0
+        s[PLACED] = 1.0
+        return 0.0
+    }
+    let left = std.f32.min(dt, 0.05)
+    while left > 0.0 {
+        step(mut s, from, to, bead, std.f32.min(left, STEP))
+        left -= STEP
+    }
+    let motion = settle(s[FILM], s[FILM + 2], from) + settle(s[FILM + 1], s[FILM + 3], to)
+    for k in 0..PARCELS { motion += settle(s[k], s[PARCELS + k], bead + place(k)) }
+    motion
+}
+
+priv fn settle(x: f32, speed: f32, goal: f32) -> f32 {
+    std.f32.abs(x - goal) + std.f32.abs(speed) * 0.1
+}
+
+priv fn step(mut s: [f32], from: f32, to: f32, bead: f32, dt: f32) {
+    let want = std.f32.tanh((bead - s[MIDDLE]) / 10.0)
+    s[HEADING] += (want - s[HEADING]) * dt * 14.0
+    for k in 0..PARCELS {
+        let v = s[PARCELS + k]
+        let above = if k == 0 { v } else { s[PARCELS + k - 1] }
+        let below = if k + 1 == PARCELS { v } else { s[PARCELS + k + 1] }
+        // 1 for the parcel in front, 0 for the one at the back.
+        let lead = 0.5 + s[HEADING] * (k.to_f32() / (PARCELS - 1).to_f32() - 0.5)
+        let pull = std.f32.lerp(8.0, 21.0, lead)
+        let push = pull * pull * (bead + place(k) - s[k]) - 1.25 * pull * v + 24.0 * (above + below - 2.0 * v)
+        s[PARCELS + k] = v + push * dt
+    }
+    for k in 0..PARCELS { s[k] += s[PARCELS + k] * dt }
+    part(mut s)
+    for (end, goal) in [(FILM, from), (FILM + 1, to)] {
+        s[end + 2] += (196.0 * (goal - s[end]) - 23.0 * s[end + 2]) * dt
+        s[end] += s[end + 2] * dt
+    }
+}
+
+/// Liquid does not squash: parcels closer than most of their resting distance are moved
+/// apart, from the middle of the drop outward, and take up each other's speed.
+priv fn part(mut s: [f32]) {
+    for k in MIDDLE + 1..PARCELS {
+        let least = s[k - 1] + 0.85 * (place(k) - place(k - 1))
+        if s[k] < least {
+            s[k] = least
+            s[PARCELS + k] = std.f32.max(s[PARCELS + k], s[PARCELS + k - 1])
+        }
+    }
+    for up in 1..=MIDDLE {
+        let k = MIDDLE - up
+        let most = s[k + 1] - 0.85 * (place(k + 1) - place(k))
+        if s[k] > most {
+            s[k] = most
+            s[PARCELS + k] = std.f32.min(s[PARCELS + k], s[PARCELS + k + 1])
+        }
+    }
+}
+
+/// Where parcel `k` rests, from the drop's centre: a ball with a tail that thins upward.
+priv fn place(k: u64) -> f32 {
+    if k < TAIL {
+        let up = (TAIL - k).to_f32()
+        return -2.9 - up * (0.42 + 0.09 * up)
+    }
+    let part = ((k - TAIL).to_f32() + 0.5) / (PARCELS - TAIL).to_f32()
+    3.4 * 2.0 * std.f32.sin(std.f32.asin(2.0 * part - 1.0) / 3.0)
+}
+
+/// Adds the squared radius of parcel `k` to the rows it covers.
+priv fn pour(mut rows: [f32], count: u64, scale: f32, s: [f32], k: u64) {
+    let centre = s[k]
+    let gap = std.f32.max(centre - s[k - std.num.min(k, 1)], s[std.num.min(k + 1, PARCELS - 1)] - centre)
+    let reach = std.f32.clamp(gap * 1.7, NEAR, FAR)
+    let full = if k < TAIL { (k + 1).to_f32() / (TAIL + 1).to_f32() } else { 1.0 }
+    let start = std.f32.max(0.0, std.f32.floor((centre - reach + PAD) * scale)).to_u64()
+    let end = std.f32.max(0.0, std.f32.ceil((centre + reach + PAD) * scale)).to_u64()
+    for row in start..std.num.min(end, count) {
+        let u = (height_of(row, scale) - centre) / reach
+        rows[count + row] += full * PARCEL / reach * std.f32.max(0.0, 1.0 - u * u)
+    }
+}
+
+/// Paints the liquid as RGBA rows of `width` pixels in the accent color `red`, `green`,
+/// `blue` (0 to 1). Returns how wet the driest stain worth keeping is, 0 once all is dry.
+pub fn paint(mut out: [u8], mut rows: [f32], s: [f32], width: u32, scale: f32, red: f32, green: f32, blue: f32, dt: f32) -> f32 {
+    let count = rows.len() / 3
+    let across = width.to_u64()
+    coat(mut rows, s, count, scale)
+    let stain = dry(mut rows, count, dt)
+    // Light mixes in linear color.
+    let ink = Ink { red: red * red, green: green * green, blue: blue * blue }
+    for row in 0..count {
+        let line = row * across * 4
+        if quiet(rows, count, row, scale) {
+            for i in line..line + across * 4 { out[i] = 0 }
+            continue
+        }
+        for column in 0..across {
+            if std.f32.abs((column.to_f32() + 0.5) / scale - PAD - rows[row]) > PAD {
+                for i in 0..4 { out[line + column * 4 + i] = 0 }
+                continue
+            }
+            let c = shade(rows, count, row, (column.to_f32() + 0.5) / scale - PAD, scale, ink)
+            for i in 0..4 { out[line + column * 4 + i] = c[i] }
+        }
+    }
+    stain
+}
+
+/// True when no liquid or stain is near enough to touch `row`.
+priv fn quiet(rows: [f32], count: u64, row: u64, scale: f32) -> bool {
+    let near = std.f32.ceil(scale * PAD).to_u64()
+    for y in row - std.num.min(row, near)..std.num.min(count, row + near) {
+        if rows[count + y] > 0.0 || rows[2 * count + y] > 0.0 { return false }
+    }
+    true
+}
+
+/// Works out how thick the liquid is on every row. A film pulled longer gets thinner.
+priv fn coat(mut rows: [f32], s: [f32], count: u64, scale: f32) {
+    for i in count..2 * count { rows[i] = 0.0 }
+    let top = std.f32.min(s[FILM], s[FILM + 1])
+    let bottom = std.f32.max(s[FILM], s[FILM + 1])
+    let pace = std.f32.abs(s[FILM + 3] - s[FILM + 2]) / 900.0
+    let film = COAT / (1.0 + pace)
+    if bottom > top {
+        for row in 0..count {
+            let y = height_of(row, scale)
+            let edge = std.f32.min(y - top, bottom - y)
+            rows[count + row] = film * std.f32.smoothstep(0.0, 3.0, edge)
+        }
+    }
+    for k in 0..PARCELS { pour(mut rows, count, scale, s, k) }
+}
+
+/// Wets the rows under the liquid and dries the rest.
+priv fn dry(mut rows: [f32], count: u64, dt: f32) -> f32 {
+    let fade = std.f32.exp(-dt * 1.7)
+    let most: f32 = 0.0
+    for row in 0..count {
+        let covered = std.f32.min(1.0, rows[count + row] * 2.0)
+        let left = rows[2 * count + row] * fade
+        if left < 0.02 { left = 0.0 }
+        if left > covered { most = std.f32.max(most, left) }
+        rows[2 * count + row] = std.f32.max(left, covered)
+    }
+    most
+}
+
+@derive(Copy)
+priv struct Ink {
+    red: f32
+    green: f32
+    blue: f32
+}
+
+/// Row values are read between rows, so slanted parts stay smooth.
+priv fn read(rows: [f32], from: u64, count: u64, at: f32) -> f32 {
+    let clamped = std.f32.clamp(at, 0.0, (count - 1).to_f32())
+    let low = std.f32.floor(clamped).to_u64()
+    let high = std.num.min(low + 1, count - 1)
+    std.f32.lerp(rows[from + low], rows[from + high], clamped - low.to_f32())
+}
+
+/// The color of the liquid at `x` on `row`. The liquid is round, lit from the upper left:
+/// darker where it is deep, brighter where light gathers on the far side, with one highlight.
+priv fn shade(rows: [f32], count: u64, row: u64, x: f32, scale: f32, ink: Ink) -> [u8; 4] {
+    let here = row.to_f32()
+    let slope = (read(rows, 0, count, here + 1.0) - read(rows, 0, count, here - 1.0)) * 0.5 * scale
+    // The nearest point of the thread, to first order.
+    let along = (x - rows[row]) * slope / (1.0 + slope * slope)
+    let at = here + along * scale
+    let dx = x - read(rows, 0, count, at)
+    let away = std.f32.hypot(dx, along)
+    let thick = read(rows, count, count, at)
+    let turn = (read(rows, count, count, at + 1.0) - read(rows, count, count, at - 1.0)) * 0.5 * scale
+
+    let depth2 = thick - away * away
+    let edge = depth2 / (std.f32.sqrt(4.0 * away * away + turn * turn) + 0.01)
+    let cover = if thick > 0.02 { std.f32.clamp(edge * scale + 0.5, 0.0, 1.0) } else { 0.0 }
+    let line = std.f32.clamp((0.5 - away) * scale + 0.5, 0.0, 1.0)
+    let stain = 0.42 * read(rows, 2 * count, count, at) * line
+    let alpha = cover + stain * (1.0 - cover)
+    if alpha <= 0.0 { return [0, 0, 0, 0] }
+
+    let z = std.f32.sqrt(std.f32.max(0.0, depth2))
+    let size = std.f32.sqrt(away * away + turn * turn * 0.25 + z * z) + 0.001
+    let nx = dx / size
+    let ny = -0.5 * turn / size
+    let nz = z / size
+    let light = nx * -0.45 + ny * -0.6 + nz * 0.66
+    let full = std.f32.smoothstep(2.0, 9.0, thick)
+    let lit = std.f32.lerp(1.0, 0.74 + 0.4 * light, full)
+    let gather = full * std.f32.max(0.0, nx * 0.6 + ny * 0.8) * 0.55
+    // Halfway between the light and the eye, raised to the 64th.
+    let shine = std.f32.max(0.0, nx * -0.25 + ny * -0.33 + nz * 0.91)
+    for _ in 0..6 { shine *= shine }
+    let glint = full * shine * 0.7
+
+    let wet = cover / alpha
+    [
+        tone(ink.red, 0.17, z, lit + gather, glint, wet),
+        tone(ink.green, 0.42, z, lit + gather, glint, wet),
+        tone(ink.blue, 0.42, z, lit + gather, glint, wet),
+        (alpha * 255.0 + 0.5).to_u8(),
+    ]
+}
+
+/// One color channel, 0 to 255: `ink` seen through `z` of liquid, over a flat stain.
+priv fn tone(ink: f32, soak: f32, z: f32, lit: f32, glint: f32, wet: f32) -> u8 {
+    let liquid = ink * std.f32.exp(-soak * z) * lit + glint
+    let mixed = std.f32.clamp(std.f32.lerp(ink, liquid, wet), 0.0, 1.0)
+    (std.f32.sqrt(mixed) * 255.0 + 0.5).to_u8()
+}

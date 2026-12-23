@@ -44,7 +44,7 @@ priv layer DocsApp(move live: Live): http.App needs { std.sys.Fs, std.sys.Stdio 
 priv fn respond(mut live: Live, path: str) -> http.Response needs { std.sys.Fs, std.sys.Stdio } {
     if path == "/_bl/rev" || path.ends_with("/") { refresh(mut live) }
     if path == "/_bl/rev" { return http.Response.text(200, "${live.rev}").with_header("Cache-Control", "no-store") }
-    let rest = path.strip_prefix(live.site.cfg.base) catch { NotFound { .. } => return redirect(live.site.cfg.base) }
+    let rest = path.strip_prefix(live.site.cfg.base) catch { NotFound { .. } => return public_file(live.site, path) }
     let file = if rest.is_empty() || rest.ends_with("/") { "${rest}index.html" } else { rest }
     if live.files.get_view(file) is .Some(text) { return send(file, std.bytes.of_str(text)) }
     if live.site.assets.contains(file) {
@@ -52,6 +52,13 @@ priv fn respond(mut live: Live, path: str) -> http.Response needs { std.sys.Fs, 
     }
     if live.files.contains("$file/index.html") { return redirect("$path/") }
     http.Response.text(404, "No page at $path\n")
+}
+
+/// A file of the site around the docs, or a redirect to the docs.
+priv fn public_file(s: Site, path: str) -> http.Response needs { std.sys.Fs } {
+    let .Some(file) = path_of(s, path) else { return redirect(s.cfg.base) }
+    let body = std.sys.Fs.read(file) catch { std.sys.IoError { .. } => return redirect(s.cfg.base) }
+    send(file, body)
 }
 
 priv fn redirect(to: str) -> http.Response {

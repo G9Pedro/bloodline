@@ -38,11 +38,23 @@ pub fn check_site(s: Site) -> Vec<Issue> {
             if broken(s, r) is .Some(msg) { out.push(Issue.error(p.file, r.line, msg)) }
         }
         if !s.nav.any({ n => n.is_page(p.slug) }) { out.push(Issue.warning(p.file, 1, "page is not in the sidebar")) }
+        if same_name(s, p) is .Some(other) {
+            out.push(Issue.warning(p.file, 1, "same title as `$other`; search results cannot tell them apart"))
+        }
         if p.description.is_empty() {
             out.push(Issue.warning(p.file, 1, "no `description` in the frontmatter; search, llms.txt and link previews use it"))
         }
     }
     out
+}
+
+/// The file of an earlier page with the same title as `p`.
+priv fn same_name(s: Site, p: Page) -> Option<str> {
+    for q in s.pages {
+        if q.slug == p.slug { return .None }
+        if q.title == p.title { return .Some(q.file.clone()) }
+    }
+    .None
 }
 
 /// What is wrong with link `r`, if anything.

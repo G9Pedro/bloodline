@@ -1,0 +1,124 @@
+namespace bloodline
+
+// Finds the pictures and clips a page shows before it is rendered, so the HTML can carry
+// their sizes and the text does not jump as they load.
+
+/// What is known of a picture or clip on disk. A size of 0 is unknown.
+pub struct Shot {
+    pub width: u64 = 0
+    pub height: u64 = 0
+    /// The URL of a clip's still frame, or "".
+    pub poster: str = ""
+}
+
+/// The images `body` shows, by URL. A clip's still is the file `NAME-poster.webp` (or `.jpg`
+/// or `.png`) beside it, and gives the clip its size.
+pub fn read_shots(mut s: Site, file: str, body: str) -> Map<str, Shot> needs { std.sys.Fs } {
+    let shots: Map<str, Shot> = Map.new()
+    for dest in image_dests(body) {
+        let href = file_url(s.cfg.base, file, dest)
+        if shots.contains(href) { continue }
+        let .Some(path) = path_of(s, href) else { continue }
+        if !(std.sys.Fs.exists(path) ?? false) { continue }
+        let shot = Shot {}
+        if is_clip(href) {
+            for end in ["-poster.webp", "-poster.jpg", "-poster.png"] {
+                let still = "${path[..path.rfind(".") ?? path.len()]}$end"
+                if !(std.sys.Fs.exists(still) ?? false) { continue }
+                shot = sized(still)
+                shot.poster = "${href[..href.rfind(".") ?? href.len()]}$end"
+                break
+            }
+        } else {
+            shot = sized(path)
+        }
+        s.deps.push(path)
+        shots.insert(href, shot)
+    }
+    shots
+}
+
+priv fn sized(path: str) -> Shot needs { std.sys.Fs } {
+    let (width, height) = picture_size(std.sys.Fs.read(path) ?? []) ?? (0, 0)
+    Shot { width, height }
+}
+
+/// The destination of every `![...](dest)` in `body`, code included.
+pub fn image_dests(body: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at: u64 = 0
+    while (try body.find_from("![", at)) is .Ok(open) {
+        at = open + 2
+        let from = (body.find_from("](", at) ?? body.len() - 2) + 2
+        let (end, _) = line_span(body, at)
+        if from >= end { continue }
+        let to = from
+        while to < end && body.byte(to) != ')' && body.byte(to) != ' ' { to += 1 }
+        out.push(body[from..to].clone())
+    }
+    out
+}
+
+/// Where the file behind `href` is: in the docs folder, or in the site's public folder.
+pub fn path_of(s: Site, href: str) -> Option<str> {
+    if href.is_empty() || has_scheme(href) || href.contains("..") { return .None }
+    if (try href.strip_prefix(s.cfg.base)) is .Ok(rest) { return .Some(std.path.join(s.root, rest)) }
+    if s.cfg.public.is_empty() || !href.starts_with("/") { return .None }
+    .Some(std.path.join(std.path.join(s.root, s.cfg.public), href[1..].clone()))
+}
+
+/// True for files shown as `<video>`.
+pub fn is_clip(path: str) -> bool {
+    [".mp4", ".webm", ".mov"].any { end => path.ends_with(end) }
+}
+
+/// The width and height in the header of a PNG, GIF, WebP, AVIF or JPEG file.
+pub fn picture_size(b: [u8]) -> Option<(u64, u64)> {
+    if b.len() < 30 { return .None }
+    if b[..4] == b"\x89PNG" { return .Some((be32(b, 16), be32(b, 20))) }
+    if b[..4] == b"GIF8" { return .Some((le16(b, 6), le16(b, 8))) }
+    if b[..4] == b"RIFF" && b[8..12] == b"WEBP" { return webp_size(b) }
+    if b[4..8] == b"ftyp" {
+        let at = std.bytes.find(b, 0, b.len(), b"ispe")
+        return if at + 16 <= b.len() { .Some((be32(b, at + 8), be32(b, at + 12))) } else { .None }
+    }
+    if b[0] == 0xff && b[1] == 0xd8 { jpeg_size(b) } else { .None }
+}
+
+priv fn webp_size(b: [u8]) -> Option<(u64, u64)> {
+    match b[15] {
+        ' ' => .Some((le16(b, 26) & 0x3fff, le16(b, 28) & 0x3fff)),
+        'L' => {
+            let bits = std.bytes.load_u32_le(b, 21).to_u64()
+            .Some(((bits & 0x3fff) + 1, (bits >> 14 & 0x3fff) + 1))
+        }
+        'X' => .Some((std.bytes.load_u24_le(b, 24).to_u64() + 1, std.bytes.load_u24_le(b, 27).to_u64() + 1)),
+        _ => .None,
+    }
+}
+
+/// Steps over JPEG segments to the frame header, which holds the size.
+priv fn jpeg_size(b: [u8]) -> Option<(u64, u64)> {
+    let at: u64 = 2
+    while at + 9 <= b.len() && b[at] == 0xff {
+        let kind = b[at + 1]
+        // C4, C8 and CC share the range of frame headers but are not frames.
+        if kind >= 0xc0 && kind <= 0xcf && kind != 0xc4 && kind != 0xc8 && kind != 0xcc {
+            return .Some((be16(b, at + 7), be16(b, at + 5)))
+        }
+        at += 2 + be16(b, at + 2)
+    }
+    .None
+}
+
+priv fn be32(b: [u8], at: u64) -> u64 {
+    std.bytes.load_u32_be(b, at).to_u64()
+}
+
+priv fn be16(b: [u8], at: u64) -> u64 {
+    std.bytes.load_u16_be(b, at).to_u64()
+}
+
+priv fn le16(b: [u8], at: u64) -> u64 {
+    std.bytes.load_u16_le(b, at).to_u64()
+}

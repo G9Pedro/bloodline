@@ -57,7 +57,7 @@ priv fn mem_site() -> Site {
     let s = new_site("site/docs", SETTINGS)
     s.assets.push("logo.png")
     for (file, src) in [("index.md", HOME), ("start/install.md", INSTALL), ("start/windows.md", WINDOWS)] {
-        add_page(mut s, file, split_front(src))
+        add_page(mut s, file, split_front(src), Map.new())
     }
     s
 }
@@ -192,7 +192,7 @@ test "outputs: pages, twins, llms.txt and search" {
 
 test "a changelog has an Atom feed" {
     let s = mem_site()
-    add_page(mut s, "changelog.md", split_front(CHANGES))
+    add_page(mut s, "changelog.md", split_front(CHANGES), Map.new())
     let files = outputs(s, false)
     assert files.get("changelog/index.html")?.contains("<link rel=\"alternate\" type=\"application/atom+xml\" href=\"/docs/changelog/feed.xml\">")
     let feed = files.get("changelog/feed.xml")?
@@ -218,7 +218,7 @@ test "load reads a folder, fills includes and writes the site" {
         let s = load("site/docs")?
         assert s.pages.len() == 3
         assert s.assets.len() == 1 && s.assets[0] == "logo.png"
-        assert s.deps.len() == 2
+        assert s.deps.len() == 3
         let install: view Page = s.pages[s.find("start/install") ?? 99]
         assert install.md.contains("void a() {}\nvoid b() {}\n```")
         assert install.md.contains("say(\"hi\");\n```")
@@ -234,4 +234,41 @@ test "content types" {
     assert content_type("guide.md") == "text/markdown; charset=utf-8"
     assert content_type("img/x.webp") == "image/webp"
     assert content_type("v1.2/README") == "application/octet-stream"
+}
+
+test "pages carry link previews and structured data" {
+    let s = mem_site()
+    s.cfg.image = "/media/card.png"
+    let files = outputs(s, false)
+    let home = files.get("index.html")?
+    assert home.contains("<meta property=\"og:type\" content=\"website\">")
+    assert home.contains("<meta property=\"og:image\" content=\"https://marrowmc.com/docs/logo.png\">")
+    assert home.contains("{\"@type\":\"WebSite\",\"@id\":\"https://marrowmc.com/docs/#site\",\"name\":\"Marrow\"")
+    let page = files.get("start/windows/index.html")?
+    assert page.contains("<meta property=\"og:url\" content=\"https://marrowmc.com/docs/start/windows/\">")
+    assert page.contains("<meta property=\"og:image\" content=\"https://marrowmc.com/media/card.png\"><meta name=\"twitter:card\" content=\"summary_large_image\">")
+    assert page.contains("\"@type\":\"TechArticle\",\"headline\":\"Windows\"")
+    assert page.contains("{\"@type\":\"ListItem\",\"position\":2,\"name\":\"Install\",\"item\":\"https://marrowmc.com/docs/start/install/\"},{\"@type\":\"ListItem\",\"position\":3,\"name\":\"Windows\"")
+    let map = files.get("sitemap.xml")?
+    assert map.contains("<url><loc>https://marrowmc.com/docs/start/windows/</loc></url>")
+    assert !files.contains("robots.txt")
+    s.cfg.base = "/"
+    assert outputs(s, false).get("robots.txt")?.contains("Sitemap: https://marrowmc.com/sitemap.xml")
+}
+
+test "structured data cannot end its script early" {
+    let s = mem_site()
+    s.pages[1].title = "a</script>b"
+    assert outputs(s, false).get("start/install/index.html")?.contains("\"headline\":\"a\\u003c/script>b\"")
+}
+
+test "public files are found, and nothing outside the folder is" {
+    let s = mem_site()
+    assert path_of(s, "/media/a.png").is_none()
+    s.cfg.public = "../public"
+    assert std.path.normalize(path_of(s, "/media/a.png") ?? "") == "site/public/media/a.png"
+    assert std.path.normalize(path_of(s, "/docs/logo.png") ?? "") == "site/docs/logo.png"
+    assert path_of(s, "/../secret").is_none()
+    assert path_of(s, "https://x.dev/a.png").is_none()
+    assert image_dests("a ![b (c)](d.png \"t\") ![e](f.webm)\n![g]\n") == ["d.png", "f.webm"]
 }

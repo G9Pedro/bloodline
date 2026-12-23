@@ -4,7 +4,8 @@
 
 Fast docs sites from plain Markdown, written in [Blood](https://github.com/anomalyco/blood).
 One binary, no Node, no config language. Pages are static HTML that read well with scripts
-off. One small script adds search, instant page changes, tabs, copy buttons and the theme toggle.
+off. One small script adds search, instant page changes, tabs, copy buttons, image zoom and the
+theme toggle. The liquid in "On this page" is Blood as well, compiled to WebAssembly.
 
 ```sh
 bloodline dev            # serve on 127.0.0.1:3000, rebuild and reload on save
@@ -42,6 +43,8 @@ accent: #e5484d
 src: ../..
 link: API | /api/
 css: /fonts/fonts.css
+image: /media/card.png
+public: ../public
 ---
 
 - [Welcome](index.md)
@@ -56,6 +59,10 @@ css: /fonts/fonts.css
 `## Group` starts a sidebar group. Indent two spaces per level to nest. A folder entry opens
 when it holds the current page.
 
+`url` turns on canonical links, the sitemap and the feed. `image` is the link preview for pages
+without a picture. `public` is the folder the rest of the site is served from, so `/media/a.png`
+can be measured, checked and shown by `dev`. `lang` sets the page language (`en`).
+
 ## Pages
 
 A page is Markdown (GFM) with `title` and `description` frontmatter. The first `# Heading` is
@@ -65,9 +72,24 @@ the search summary and the `llms.txt` entry, so `check` warns when it is missing
 - Links between pages are relative `.md` paths: `[Install](start/install.md#path)`. They
   become page URLs, and `check` fails when the page or the heading is missing.
 - `## Heading {#id}` sets a heading id. Ids are otherwise slugs of the text.
-- `![alt](shot.png)` is lazy-loaded; `.mp4`, `.webm` and `.mov` become muted looping videos.
 - GitHub alerts are callouts: `> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`,
   `[!CAUTION]`, with an optional title after the marker.
+
+### Images and clips
+
+```md
+![The kiln, lit](kiln.webp "Heat spreads from the core.")
+```
+
+An image on its own line is a figure: the title is its caption, and a click enlarges it. Sizes
+are read from the file, so text never jumps. The first image loads at once, the rest as they come
+near. `check` fails on a missing file and warns about a missing alt text.
+
+- `.mp4`, `.webm` and `.mov` are silent looping clips that play while in view. If
+  `NAME-poster.webp` (or `.jpg`, `.png`) sits beside one, it is the still, and the clip
+  is not fetched until it is seen.
+- Images inside `:::compare` stand side by side, captioned by their alt text.
+- In `:::cards`, put the picture before the link: `- ![](kiln.webp) [Kiln](kiln.md)`.
 
 ### Changelog
 
@@ -103,7 +125,7 @@ Seven blocks, each `:::name` to `:::`, nestable:
 | Block | Does |
 |---|---|
 | `:::tabs` | code blocks as tabs, named by `label` |
-| `:::compare` | code blocks side by side (stacked on narrow screens) |
+| `:::compare` | code blocks or images side by side (stacked on narrow screens) |
 | `:::steps` | a numbered list as steps |
 | `:::files` | a nested list as a file tree |
 | `:::cards` | a list of links as cards; text after a link describes it |
@@ -120,8 +142,16 @@ Seven blocks, each `:::name` to `:::`, nestable:
 - `llms.txt` (every page and its summary, grouped like the sidebar) and `llms-full.txt`
   (every page in reading order).
 - `search.json`, fetched the first time search opens (Ctrl K, Cmd K or `/`).
-- `_bl/app.HASH.css` and `_bl/app.HASH.js`, safe to cache forever.
+- `sitemap.xml`, and `robots.txt` when the docs are the whole site.
+- `_bl/*.HASH.css` and `_bl/*.HASH.js`, safe to cache forever.
 - Every other file in the docs folder, copied.
+
+### Search engines
+
+Every page has its own title, description, canonical URL and link preview, plus JSON-LD: the
+article and its place in the sidebar. The preview is the page's `image`, else its first picture,
+else the site's. `check` warns when two pages share a title. Serve the `.md` twins with
+`X-Robots-Tag: noindex` so they do not compete with the pages.
 
 ## For agents
 
@@ -153,6 +183,8 @@ The code is small on purpose, one job per file:
 | `site`, `front`, `include` | load a folder, its frontmatter and its `src=` code |
 | `page`, `code`, `text` | render Markdown, highlight code, slugs and escapes |
 | `theme`, `style`, `script` | the HTML, CSS and page script |
+| `picture`, `seo` | image sizes; link previews, JSON-LD and the sitemap |
+| `drip/`, `drip_wasm` | the liquid, and its WebAssembly (`drip/build.sh` rebuilds it) |
 | `build`, `feed`, `search` | the output files, the Atom feed and `find` |
 | `check` | the problems `check` reports |
 | `serve` | the dev server |

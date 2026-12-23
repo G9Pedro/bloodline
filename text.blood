@@ -96,6 +96,12 @@ pub fn has_scheme(href: str) -> bool {
     colon < (href.find("/") ?? href.len())
 }
 
+/// The URL of `dest`, a file named by page `file`. Absolute URLs and paths pass through.
+pub fn file_url(base: str, file: str, dest: str) -> str {
+    if dest.is_empty() || dest.starts_with("/") || has_scheme(dest) { return dest.clone() }
+    "$base${std.path.normalize(std.path.join(std.path.parent(file) ?? "", dest))}"
+}
+
 /// The URL of page `slug` under `base`.
 pub fn page_url(base: str, slug: str) -> str {
     if slug.is_empty() { base.clone() } else { "$base$slug/" }

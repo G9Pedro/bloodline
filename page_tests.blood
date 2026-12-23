@@ -52,7 +52,7 @@ test "links to markdown files become page urls and are recorded" {
 
 test "images resolve next to the page and videos become video tags" {
     let doc = render("![A shot](img/a.png)\n\n![Clip](clip.mp4)\n")
-    assert doc.html.contains("<img src=\"/docs/guide/img/a.png\" alt=\"A shot\" loading=\"lazy\"")
+    assert doc.html.contains("<img src=\"/docs/guide/img/a.png\" alt=\"A shot\" fetchpriority=\"high\"")
     assert doc.html.contains("<video src=\"/docs/guide/clip.mp4\"")
     assert doc.refs.len() == 2
     assert doc.refs[0].kind == .File
@@ -126,4 +126,51 @@ test "a changelog splits into dated entries" {
 test "changelog entries need a date, newest first" {
     let doc = render_log("## 2026-01-31 Old\n\n## 2026-02-10 New\n\n## Undated\n\n## 2026-02-31 No such day\n")
     assert [x.line for x in doc.issues] == [3, 5, 7]
+}
+
+test "an image on its own line is a figure; its title is the caption" {
+    let h = render("![A shot](a.png \"The *kiln*\")\n\n## Next\n\n![Later (dark)](b.png)\n\nInline ![dot](c.png) stays.\n").html
+    assert h.contains("<figure class=\"shot\"><img src=\"/docs/guide/a.png\" alt=\"A shot\" fetchpriority=\"high\"><figcaption>The *kiln*</figcaption></figure>")
+    assert h.contains("<figure class=\"shot\"><img src=\"/docs/guide/b.png\" alt=\"Later (dark)\" loading=\"lazy\" decoding=\"async\"></figure>")
+    assert h.contains("<p>Inline <img src=\"/docs/guide/c.png\" alt=\"dot\"")
+}
+
+test "compared images are captioned by their alt text" {
+    let doc = render(":::compare\n![Day](a.png)\n![Night](b.png)\n:::\n")
+    assert doc.html.contains("alt=\"Day\" fetchpriority=\"high\"><figcaption>Day</figcaption></figure>")
+    assert doc.html.contains("<figcaption>Night</figcaption>")
+    assert !doc.html.contains("<p>")
+    assert doc.cover == "/docs/guide/a.png"
+}
+
+test "known sizes and stills reach the page; missing public files are errors" {
+    let shots: Map<str, Shot> = Map.new()
+    shots.insert("/media/a.webm", Shot { width: 640, height: 360, poster: "/media/a-poster.webp" })
+    let doc = render_page(Place { file: "a.md", base: "/docs/", shots, public: true }, "![Clip](/media/a.webm)\n\n![](/media/gone.png)\n", 1)
+    assert doc.html.contains("preload=\"none\" poster=\"/media/a-poster.webp\" aria-label=\"Clip\" width=\"640\" height=\"360\"></video>")
+    assert doc.cover == "/media/a-poster.webp"
+    let text = issues_text(doc.issues)
+    assert text.contains("a.md:3: error: missing file `/media/gone.png`")
+    assert text.contains("a.md:3: warning: `/media/gone.png` has no alt text")
+}
+
+test "picture sizes come from file headers" {
+    let png = std.bytes.Bytes.new()
+    png.push_bytes(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")
+    png.push_u32_be(640)
+    png.push_u32_be(360)
+    png.push_bytes(b"\x08\x06\0\0\0\0")
+    assert picture_size(png) == .Some((640, 360))
+    let webp = std.bytes.Bytes.new()
+    webp.push_bytes(b"RIFF\0\0\0\0WEBPVP8X\n\0\0\0\0\0\0\0")
+    webp.push_u24_le(1279)
+    webp.push_u24_le(719)
+    assert picture_size(webp) == .Some((1280, 720))
+    let jpeg = std.bytes.Bytes.new()
+    jpeg.push_bytes(b"\xff\xd8\xff\xe0\0\x04ab\xff\xc0\0\x11\x08")
+    jpeg.push_u16_be(300)
+    jpeg.push_u16_be(400)
+    jpeg.push_bytes(b"\x03\x01\x11\0\x02\x11\x01\x03\x11\x01\xff\xda\0\x0c")
+    assert picture_size(jpeg) == .Some((400, 300))
+    assert picture_size(b"not a picture, whatever its name says") == .None
 }

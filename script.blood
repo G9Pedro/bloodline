@@ -17,31 +17,74 @@ const save = (k, v) => { try { localStorage.setItem(k, v) } catch {} };
 const icon = (name, path) => `<svg class="ic ${name}" viewBox="0 0 24 24"><path d="${path}"/></svg>`;
 const html = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
-// Contents: one thread runs through the headings, bending where they nest. The part in view
-// is lit, the part above it stays faintly warm, and a bead marks the reading position.
-let links = [], heads = [], spans = [], paths = {}, frame;
+// Contents: one thread runs through the headings, bending where they nest. Blood coats the
+// part in view and hangs as a drop at the reading position.
+let links = [], heads = [], stops = [], frame;
 function thread() {
 const list = $('.toc ul');
-spans = [];
+stops = [];
 if (!list?.offsetHeight) return;
-const probe = d.createElementNS('http://www.w3.org/2000/svg', 'path');
-const length = () => { probe.setAttribute('d', line); return probe.getTotalLength() };
 let line = '', x, y;
 for (const a of links) {
-const left = a.parentNode.className ? 12.5 : .5, top = a.offsetTop + 10, end = a.offsetTop + a.offsetHeight - 10, mid = (y + top) / 2;
-line += !line ? `M${left} ${top}` : left == x ? `V${top}` : `C${x} ${mid} ${left} ${mid} ${left} ${top}`;
-const from = length();
+const left = a.parentNode.className ? 12.5 : .5, top = a.offsetTop + 10, end = a.offsetTop + a.offsetHeight - 10, third = (top - y) / 3;
+line += !line ? `M${left} ${top}` : left == x ? `V${top}` : `C${x} ${y + third} ${left} ${top - third} ${left} ${top}`;
 line += `V${end}`;
-spans.push([from, length()]);
+stops.push([left, top, end]);
 x = left; y = end;
 }
-$('svg', list)?.remove();
-list.insertAdjacentHTML('beforeend', '<svg aria-hidden="true">' + ['thread', 'read', 'lit', 'bead'].map(c => `<path class="${c}" d="${line}"/>`).join('') + '</svg>');
-paths = Object.fromEntries($$('path', list).map(p => [p.getAttribute('class'), p]));
+const old = $$('svg,canvas', list);
+if (old[0]?.firstChild.getAttribute('d') == line && pool?.scale == devicePixelRatio) return;
+old.forEach(e => e.remove());
+list.insertAdjacentHTML('beforeend', `<svg aria-hidden="true"><path d="${line}"/></svg><canvas aria-hidden="true"></canvas>`);
+fill($('canvas', list), list.offsetHeight).catch(() => {});
 }
-function light(path, from, to) {
-path.style.strokeDasharray = `${Math.max(0, to - from)} 9999`;
-path.style.strokeDashoffset = -from;
+
+// The liquid is Blood too: `drip/`, compiled to WebAssembly. It paints a canvas over the
+// thread and sleeps once it settles. Without it the thread and the links still work.
+const calm = matchMedia('(prefers-reduced-motion:reduce)');
+let drip, pool, goal, ink, last, awake;
+async function fill(canvas, tall) {
+drip ??= import(root.dataset.drip).then(async m => {
+const bytes = Uint8Array.from(atob(m.default), c => c.charCodeAt());
+const e = (await WebAssembly.instantiate(bytes)).instance.exports;
+e.__wasm_call_ctors?.();
+return e;
+});
+const e = await drip;
+if (!canvas.isConnected) return;
+const scale = devicePixelRatio, w = canvas.width = Math.round(28 * scale), h = canvas.height = Math.round((tall + 16) * scale);
+canvas.style.width = w / scale + 'px';
+canvas.style.height = h / scale + 'px';
+if (pool) e.blood_free(pool.at, pool.size);
+// One block holds the rows, the state, the stops and the pixels.
+const rows = 3 * h, state = 78, size = (rows + state + 3 * stops.length + w * h) * 4, at = e.blood_alloc(size, 16) >>> 0;
+const set = at + rows * 4, marks = set + state * 4, px = marks + stops.length * 12;
+pool = { e, at, size, w, h, scale, rows, state, set, px, ctx: canvas.getContext('2d') };
+new Float32Array(e.memory.buffer, set, state).fill(0);
+new Float32Array(e.memory.buffer, marks, 3 * stops.length).set(stops.flat());
+e.drip_lay(at, rows, marks, 3 * stops.length, scale);
+// It starts at the top of the thread and runs down to the reader.
+e.drip_flow(set, state, stops[0][1], stops[0][1], stops[0][1], 0);
+wake(true);
+}
+function wake(tint) {
+if (!pool?.ctx.canvas.isConnected) return;
+if (tint) {
+const { ctx } = pool;
+ctx.fillStyle = getComputedStyle(ctx.canvas).color;
+ctx.fillRect(0, 0, 1, 1);
+ink = [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3).map(v => v / 255);
+}
+if (awake) return;
+last = performance.now() - 16;
+awake = requestAnimationFrame(run);
+}
+function run(now) {
+const { e, at, w, h, scale, rows, state, set, px, ctx } = pool, dt = calm.matches ? 0 : Math.max(0, now - last) / 1000;
+last = now;
+const motion = e.drip_flow(set, state, ...goal, dt), wet = e.drip_paint(px, w * h * 4, at, rows, set, state, w, scale, ...ink, dt || 9);
+ctx.putImageData(new ImageData(new Uint8ClampedArray(e.memory.buffer, px, w * h * 4), w, h), 0, 0);
+awake = ctx.canvas.isConnected && (motion > .3 || wet > 0) ? requestAnimationFrame(run) : 0;
 }
 function spy() {
 if (!links.length) return;
@@ -50,20 +93,43 @@ const end = $('.prose').getBoundingClientRect().bottom;
 let first = -1, last = -1;
 tops.forEach((top, i) => { if (top < innerHeight - 40 && (tops[i + 1] ?? end) > 72) { if (first < 0) first = i; last = i } });
 links.forEach((a, i) => a.classList.toggle('on', first >= 0 && i >= first && i <= last));
-if (!spans.length) return;
+if (!stops.length) return;
 // The reading line slides from the top of the window to the bottom as the page scrolls.
-const eye = innerHeight * Math.min(1, scrollY / Math.max(1, root.scrollHeight - innerHeight));
+const part = Math.min(1, scrollY / Math.max(1, root.scrollHeight - innerHeight)), eye = innerHeight * part;
 const at = tops.findLastIndex(top => top <= eye), next = tops[at + 1] ?? end;
-const start = at < 0 ? 0 : spans[at][0], stop = spans[at + 1]?.[0] ?? spans.at(-1)[1];
-const bead = at < 0 ? 0 : start + (stop - start) * Math.min(1, (eye - tops[at]) / (next - tops[at]));
-const from = first < 0 ? bead : spans[first][0], to = first < 0 ? bead : spans[last][1];
-light(paths.read, 0, from);
-light(paths.lit, from, to);
-const drop = Math.max(0, bead - .1);
-light(paths.bead, drop, drop + .1);
+const start = stops[Math.max(0, at)][1], stop = stops[at + 1]?.[1] ?? stops.at(-1)[2];
+const bead = at < 0 ? start : start + (stop - start) * Math.min(1, (eye - tops[at]) / (next - tops[at]));
+goal = first < 0 ? [bead, bead, bead] : [stops[first][1], stops[last][2], bead];
+const rail = $('.toc');
+rail.scrollTop = (rail.scrollHeight - rail.clientHeight) * part;
+wake();
 }
 addEventListener('scroll', () => { frame ??= requestAnimationFrame(() => { frame = null; spy() }) }, { passive: true });
-addEventListener('resize', () => { thread(); spy() });
+// Images, fonts and opened details move the headings, so this follows the page's height too.
+const settle = () => { thread(); spy() };
+addEventListener('resize', settle);
+new ResizeObserver(settle).observe(d.body);
+
+// Clips play while they are in view.
+const clips = new IntersectionObserver(all => {
+for (const { target, isIntersecting } of all) if (isIntersecting) target.play().catch(() => {}); else target.pause();
+}, { threshold: .4 });
+
+// Shows an image as large as the window allows. A click or Esc closes it.
+let lens;
+function enlarge(img) {
+if (!lens) {
+lens = d.createElement('dialog');
+lens.className = 'lens';
+lens.onclick = () => lens.close();
+d.body.append(lens);
+}
+const big = new Image(img.naturalWidth, img.naturalHeight);
+big.src = img.currentSrc;
+big.alt = img.alt;
+lens.replaceChildren(big);
+lens.showModal();
+}
 
 // Sets up a page: at load, and again after each swap.
 function enhance() {
@@ -73,6 +139,8 @@ for (const f of $$('.filter')) $('input', f).oninput = e => {
 const q = e.target.value.toLowerCase().trim();
 for (const row of $$('tbody tr,li', f)) row.hidden = !row.textContent.toLowerCase().includes(q);
 };
+for (const e of $$('.shot img')) e.tabIndex = 0;
+for (const e of $$('.shot video')) if (!calm.matches) clips.observe(e);
 links = $$('.toc a');
 heads = links.map(a => d.getElementById(decodeURIComponent(a.hash.slice(1))));
 thread();
@@ -126,7 +194,7 @@ if (next.documentElement.dataset.base != base || $('link[rel=stylesheet]', next)
 if (!back) { remember(); history.pushState(null, '', url.href) }
 here = url.pathname;
 d.title = next.title;
-const meta = 'link[rel=canonical],link[rel=alternate],meta[name=description],meta[property]';
+const meta = 'link[rel=canonical],link[rel=alternate],meta[name=description],meta[name^=twitter],meta[property],script[type$=json]';
 for (const e of $$(meta, d.head)) e.remove();
 d.head.append(...$$(meta, next.head));
 $('.page').replaceWith($('.page', next));
@@ -136,7 +204,7 @@ enhance();
 const target = url.hash && d.getElementById(decodeURIComponent(url.hash.slice(1)));
 if (back) scrollTo(0, y || 0); else if (target) target.scrollIntoView(); else scrollTo(0, 0);
 spy();
-$('#content').focus({ preventScroll: true });
+$('main').focus({ preventScroll: true });
 }
 const remember = () => history.replaceState({ y: scrollY }, '');
 history.scrollRestoration = 'manual';
@@ -160,7 +228,7 @@ const actions = {
 search: () => openSearch(),
 menu: () => drawer(!root.classList.contains('nav-open')),
 side: () => save('bl-side', root.classList.toggle('side-off') ? 'off' : 'on'),
-theme: () => save('bl-theme', root.dataset.theme = root.dataset.theme == 'light' ? 'dark' : 'light'),
+theme: () => { save('bl-theme', root.dataset.theme = root.dataset.theme == 'light' ? 'dark' : 'light'); wake(true) },
 copy: b => copy($('pre', b.parentNode).textContent, b, () => { b.classList.add('ok'); return () => b.classList.remove('ok') }),
 'copy-page': async b => copy(await (await fetch(b.dataset.md)).text(), b, () => { const was = b.textContent; b.textContent = 'Copied'; return () => { b.textContent = was } }),
 };
@@ -169,6 +237,7 @@ const act = e.target.closest('[data-do]');
 if (act) return actions[act.dataset.do](act);
 const t = e.target.closest('[role=tab]');
 if (t) return tab(t.closest('.tabs'), $$('[role=tab]', t.parentNode).indexOf(t));
+if (e.target.matches('.shot img')) return enlarge(e.target);
 const a = e.target.closest('a');
 if (!inside(a) || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
 if (a.pathname == here) {
@@ -252,6 +321,7 @@ load().catch(() => {});
 d.addEventListener('keydown', e => {
 const typing = /INPUT|TEXTAREA/.test(d.activeElement.tagName);
 if (e.key == 'k' && (e.metaKey || e.ctrlKey) || e.key == '/' && !typing) { e.preventDefault(); openSearch() }
+else if (e.key == 'Enter' && e.target.matches('.shot img')) enlarge(e.target);
 else if (e.key == 'Escape') drawer(false);
 });
 

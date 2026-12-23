@@ -1,0 +1,8 @@
+/// The liquid in the contents rail, built to WebAssembly for the page script. It touches
+/// nothing outside the slices it is given.
+Package {
+    name: "drip"
+    entry: "drip"
+    caps: []
+    ffi: Ffi { symbols: ["drip_*"] }
+}

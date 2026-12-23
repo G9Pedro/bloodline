@@ -63,6 +63,8 @@ pub struct Doc {
     pub entries: Vec<Entry> = []
     /// The id of every heading.
     pub ids: Vec<str> = []
+    /// The URL of the first image, or "".
+    pub cover: str = ""
     pub issues: Vec<Issue> = []
 }
 
@@ -72,6 +74,10 @@ pub struct Place {
     /// The URL path the docs live under, such as `/docs/`.
     pub base: str
     pub layout: Layout = .Doc
+    /// What is known of the images on the page, by URL.
+    pub shots: Map<str, Shot> = Map.new()
+    /// True when files outside the docs folder were looked up too, so a gap is an error.
+    pub public: bool = false
 }
 
 priv struct Render {
@@ -92,9 +98,14 @@ priv struct Render {
     /// The plain text of the current search section or, inside a heading, of the heading.
     text: std.bytes.Bytes
     in_heading: bool
-    /// Open images, and the outermost one's source and alt text.
+    /// True inside `:::compare`, where alt text shows as the caption.
+    compare: bool
+    /// True in a paragraph of nothing but images; each one is a figure.
+    figure: bool
+    /// Open images, and the outermost one's source, title and alt text.
     images: u64
     src: str
+    title: str
     alt: std.bytes.Bytes
 }
 
@@ -112,8 +123,11 @@ pub fn render_page(move place: Place, body: str, line: u64) -> Doc {
         labels: [],
         text: std.bytes.Bytes.new(),
         in_heading: false,
+        compare: false,
+        figure: false,
         images: 0,
         src: "",
+        title: "",
         alt: std.bytes.Bytes.new(),
     }
     render_blocks(mut r, body, line)
@@ -217,7 +231,9 @@ priv fn block(mut r: Render, o: Opener, inner: str, line: u64) {
             r.out.push_str("<div>\n")
         }
     }
+    let outer = std.mem.replace(mut r.compare, o.name == "compare")
     render_blocks(mut r, inner, line)
+    r.compare = outer
     r.out.push_str("</div>\n")
 }
 
@@ -308,6 +324,12 @@ priv fn render_batch(mut r: Render, b: md.Batch, mut inl: md.Inlines, lines: [u6
             .Para { text, .. } => {
                 let from = text.start + std.mem.replace(mut r.skip, 0)
                 if from >= text.end { continue }
+                if only_images(s[from..text.end]) {
+                    r.figure = true
+                    inl.parse(s[from..text.end]) { ev => inline(mut r, ev) }
+                    r.figure = false
+                    continue
+                }
                 let tight = md.is_tight_para(b.events, i)
                 if !tight { r.out.push_str("<p>") }
                 inl.parse(s[from..text.end]) { ev => inline(mut r, ev) }
@@ -320,6 +342,15 @@ priv fn render_batch(mut r: Render, b: md.Batch, mut inl: md.Inlines, lines: [u6
             }
         }
     }
+}
+
+/// True when each line of a paragraph is one image.
+priv fn only_images(text: [u8]) -> bool {
+    for row in (std.text.from_utf8_slice(text) ?? "").lines_views() {
+        let t = row.trim()
+        if !t.starts_with("![") || !t.ends_with(")") || t.split("](").len() != 2 { return false }
+    }
+    true
 }
 
 priv fn text_of(b: md.Block) -> Option<md.Span> {
@@ -552,9 +583,10 @@ priv fn inline(mut r: Render, ev: md.Inline) {
             wrap(mut r.out, "<a href=\"", href, "\">")
         },
         .EndLink => if !r.in_heading { r.out.push_str("</a>") },
-        .Image { dest, .. } => {
+        .Image { dest, title, .. } => {
             r.images = 1
             r.alt.clear()
+            r.title = if title is .Some(t) { std.text.from_utf8_slice(t) ?? "" } else { "" }
             r.src = file_href(mut r, dest)
         }
         .EndImage => {}
@@ -589,15 +621,39 @@ priv fn tag_name(tag: md.Tag) -> str {
     }
 }
 
-/// Video files become `<video>`; everything else is a lazy `<img>`.
+/// Appends the image or clip just read. On its own line it is a figure: its title is the
+/// caption, or in `:::compare` its alt text.
 priv fn media(mut r: Render) {
-    if r.src.ends_with(".mp4") || r.src.ends_with(".webm") || r.src.ends_with(".mov") {
-        wrap(mut r.out, "<video src=\"", r.src, "\" controls muted loop playsinline preload=\"metadata\"")
-        wrap(mut r.out, " aria-label=\"", r.alt, "\"></video>")
+    let known = r.place.shots.lookup(r.src)
+    if known.is_none() && r.place.public && r.src.starts_with("/") && !r.src.starts_with(r.place.base) {
+        error(mut r, r.line, "missing file `${r.src}` in the public folder")
+    }
+    let shot = known ?? Shot {}
+    let still = if is_clip(r.src) { shot.poster.clone() } else { r.src.clone() }
+    // An image above the first heading is likely in view at once, so it is not put off.
+    let early = r.figure && r.doc.cover.is_empty() && r.doc.ids.is_empty()
+    if r.doc.cover.is_empty() && !still.ends_with(".svg") { r.doc.cover = still.clone() }
+    if r.figure { r.out.push_str("<figure class=\"shot\">") }
+    if is_clip(r.src) {
+        wrap(mut r.out, "<video src=\"", r.src, "\" controls muted loop playsinline")
+        if still.is_empty() { r.out.push_str(" preload=\"metadata\"") } else { wrap(mut r.out, " preload=\"none\" poster=\"", still, "\"") }
+        wrap(mut r.out, " aria-label=\"", r.alt, "\"")
     } else {
         wrap(mut r.out, "<img src=\"", r.src, "\"")
-        wrap(mut r.out, " alt=\"", r.alt, "\" loading=\"lazy\" decoding=\"async\">")
+        wrap(mut r.out, " alt=\"", r.alt, if early { "\" fetchpriority=\"high\"" } else { "\" loading=\"lazy\" decoding=\"async\"" })
     }
+    if shot.width > 0 { r.out.push_str(" width=\"${shot.width}\" height=\"${shot.height}\"") }
+    r.out.push_str(if is_clip(r.src) { "></video>" } else { ">" })
+    if !r.figure { return }
+    if r.alt.is_empty() { r.doc.issues.push(Issue.warning(r.place.file, r.line, "`${r.src}` has no alt text")) }
+    let caption = if r.title.is_empty() && r.compare { r.alt.to_str() ?? "" } else { r.title.clone() }
+    if !caption.is_empty() {
+        r.out.push_str("<figcaption>")
+        text(mut r, caption)
+        r.out.push_str("</figcaption>")
+        r.text.push_byte('\n')
+    }
+    r.out.push_str("</figure>\n")
 }
 
 /// The href for a link. Links to `.md` files become page URLs; links inside the docs are
@@ -628,10 +684,9 @@ priv fn link_href(mut r: Render, dest: [u8]) -> str {
 /// The URL of a file next to the page. Absolute URLs and paths pass through.
 priv fn file_href(mut r: Render, dest: [u8]) -> str {
     let href = std.text.from_utf8_slice(dest) ?? ""
-    if href.is_empty() || href.starts_with("/") || has_scheme(href) { return href }
-    let path = std.path.normalize(std.path.join(r.dir, href))
-    add_ref(mut r, .File, path, "")
-    "${r.place.base}$path"
+    let url = file_url(r.place.base, r.place.file, href)
+    if url != href { add_ref(mut r, .File, url[r.place.base.len()..].clone(), "") }
+    url
 }
 
 priv fn add_ref(mut r: Render, kind: RefKind, target: str, anchor: str) {

@@ -11,6 +11,8 @@ priv const ICON_THEME: str = r#"<svg class="ic" viewBox="0 0 24 24"><circle cx="
 pub struct Look {
     pub css: str
     pub js: str
+    /// The liquid in the contents rail, loaded once a page needs it.
+    pub drip: str
     /// Adds the script that reloads the page when `bloodline dev` rebuilds.
     pub dev: bool
 }
@@ -20,10 +22,11 @@ pub fn page_html(s: Site, order: [u64], at: u64, look: Look) -> str {
     let p: view Page = s.pages[order[at]]
     let o = std.bytes.Bytes.with_capacity(p.doc.html.len() + 16384)
     head(mut o, s, p, look)
-    o.push_str("<body><a class=\"skip\" href=\"#content\">Skip to content</a>")
+    // The colon keeps this id apart from every heading's.
+    o.push_str("<body><a class=\"skip\" href=\"#bl:main\">Skip to content</a>")
     top_bar(mut o, s.cfg)
     sidebar(mut o, s, p.slug)
-    o.push_str("<div class=\"page\"><main id=\"content\" tabindex=\"-1\"><article>")
+    o.push_str("<div class=\"page\"><main id=\"bl:main\" tabindex=\"-1\"><article>")
     page_head(mut o, s, p)
     o.push_str(if p.layout is .Changelog { "<div class=\"prose log\">" } else { "<div class=\"prose\">" })
     o.push_str(p.doc.html)
@@ -45,15 +48,11 @@ pub fn page_html(s: Site, order: [u64], at: u64, look: Look) -> str {
 
 priv fn head(mut o: std.bytes.Bytes, s: Site, p: Page, look: Look) {
     let base = s.cfg.base.clone()
-    let about = if p.description.is_empty() { s.cfg.description } else { p.description }
-    o.push_str("<!doctype html><html lang=\"en\" data-base=\"$base\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">")
+    wrap(mut o, "<!doctype html><html lang=\"", s.cfg.lang, "\" data-base=\"$base\" data-drip=\"$base${look.drip}\"><head>")
+    o.push_str("<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">")
     wrap(mut o, "<title>", if p.title == s.cfg.title { p.title } else { "${p.title} · ${s.cfg.title}" }, "</title>")
-    wrap(mut o, "<meta property=\"og:title\" content=\"", p.title, "\"><meta property=\"og:type\" content=\"article\">")
-    if !about.is_empty() {
-        wrap(mut o, "<meta name=\"description\" content=\"", about, "\">")
-        wrap(mut o, "<meta property=\"og:description\" content=\"", about, "\">")
-    }
-    if !s.cfg.url.is_empty() { wrap(mut o, "<link rel=\"canonical\" href=\"", "${s.cfg.url}${page_url(base, p.slug)}", "\">") }
+    meta_tags(mut o, s, p)
+    if !s.cfg.logo.is_empty() { wrap(mut o, "<link rel=\"icon\" href=\"", s.cfg.logo, "\">") }
     wrap(mut o, "<link rel=\"alternate\" type=\"text/markdown\" href=\"", "$base${p.file}", "\">")
     if feed_path(s, p) is .Some(path) { wrap(mut o, "<link rel=\"alternate\" type=\"application/atom+xml\" href=\"", "$base$path", "\">") }
     o.push_str("<link rel=\"stylesheet\" href=\"$base${look.css}\">")
