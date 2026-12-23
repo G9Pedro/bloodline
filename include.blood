@@ -77,8 +77,9 @@ priv fn line_range(frag: str) -> Option<(u64, u64)> {
     let ends = frag.split_once("-") ?? std.text.Pair { before: frag.clone(), after: frag.clone() }
     let first = ends.before.strip_prefix("L") catch { NotFound { .. } => return .None }
     let last = ends.after.strip_prefix("L") ?? ends.after.clone()
-    let .Ok(a) = (try std.num.parse_u64(first)) else { return .None }
-    let .Ok(b) = (try std.num.parse_u64(last)) else { return .None }
+    let a: Option<u64> = try std.num.parse_u64(first)
+    let b: Option<u64> = try std.num.parse_u64(last)
+    let (.Some(a), .Some(b)) = (a, b) else { return .None }
     .Some((a, b))
 }
 
