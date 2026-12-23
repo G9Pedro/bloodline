@@ -632,12 +632,12 @@ priv fn code_block(mut r: Render, info: [u8], text: [u8]) {
     r.out.push_str(">")
     if !f.title.is_empty() || !f.label.is_empty() {
         r.out.push_str(if f.title.is_empty() { "<figcaption class=\"bare\">" } else { "<figcaption>" })
-        if !f.label.is_empty() && !f.title.is_empty() {
+        if !f.label.is_empty() {
             r.out.push_str("<span class=\"label\">")
             esc(mut r.out, f.label)
             r.out.push_str("</span>")
         }
-        esc(mut r.out, if f.title.is_empty() { f.label } else { f.title })
+        esc(mut r.out, f.title)
         r.out.push_str("</figcaption>")
     }
     r.out.push_str("<pre><code>")

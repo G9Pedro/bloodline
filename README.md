@@ -98,7 +98,7 @@ Seven blocks, each `:::name` to `:::`, nestable:
 | `:::compare` | code blocks side by side (stacked on narrow screens) |
 | `:::steps` | a numbered list as steps |
 | `:::files` | a nested list as a file tree |
-| `:::cards` | a list of links as cards |
+| `:::cards` | a list of links as cards; text after a link describes it |
 | `:::details Summary` | a collapsed section |
 | `:::filter Placeholder` | a search box that filters the table or list inside |
 
