@@ -192,7 +192,7 @@ priv fn find_cmd(s: Site, query: str, json: bool) -> u8 needs { std.sys.Stdio } 
     let o = std.bytes.Bytes.new()
     if json { o.push_byte('[') }
     for k in 0..hits.len() {
-        let h = hits[k].clone()
+        let h = hits[k]
         let p = s.pages[h.page].clone()
         let x = p.sections[h.section].clone()
         let at = if x.id.is_empty() { p.file.clone() } else { "${p.file}#${x.id}" }
