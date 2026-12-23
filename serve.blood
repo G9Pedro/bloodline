@@ -19,16 +19,11 @@ pub fn serve(move site: Site, port: u16) -> u8 needs { std.sys.Host } {
     say("bloodline: http://127.0.0.1:$port${site.cfg.base}")
     let live = Live { files: outputs(site, true), seen: fingerprint(site), rev: 1, site }
     report(live.site)
-    try {
-        provide { DocsApp(move live) } { http.serve(port)? }
-        0
-    } catch {
-        // The routes never clash, so what fails is the port.
-        _ => {
-            std.sys.Stdio.eprintln("bloodline: cannot listen on 127.0.0.1:$port")
-            1
-        }
-    }
+    // The two routes never clash, so a failure is about the port.
+    let served: Option<()> = provide { DocsApp(move live) } { try http.serve(port) }
+    if served.is_some() { return 0 }
+    std.sys.Stdio.eprintln("bloodline: cannot listen on 127.0.0.1:$port")
+    1
 }
 
 priv layer DocsApp(move live: Live): http.App needs { std.sys.Fs, std.sys.Stdio } {
