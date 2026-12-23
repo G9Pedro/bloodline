@@ -153,7 +153,7 @@ priv fn step(mut pending: Vec<Conn>, live: Live) -> bool needs { std.sys.Host } 
             respond(fd, pending[i].buf.view_of()[..head_end], live)
         }
         std.sys.Net.close_quiet(move fd)
-        pending.swap_remove(i) ?? pending[0].clone()
+        if (try pending.swap_remove(i)).is_err() { break }
     }
     any
 }

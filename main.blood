@@ -145,6 +145,7 @@ priv fn check_cmd(s: Site, json: bool) -> u8 needs { std.sys.Stdio } {
 }
 
 /// One search result.
+@derive(Copy)
 pub struct Hit {
     pub score: u64
     pub page: u64
