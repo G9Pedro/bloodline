@@ -244,7 +244,7 @@ h1{font-size:28px}
 .pager{grid-template-columns:1fr}
 .pager .next{grid-column:1}
 .keys{display:none}
-th,td{min-width:150px}}
+table:has(th:nth-child(3)){min-width:640px}}
 @media print{.side,.bar,.toc,.toc-mini,.actions,.copy,.pager,.vein{display:none}
 .page{display:block;margin:0;border:0}}
 "#
