@@ -1,0 +1,6 @@
+Package {
+    name: "bloodline"
+    version: "0.1.0"
+    entry: "bloodline.main"
+    deps: [Dep { name: "md", source: .Blood }, Dep { name: "syntax", source: .Blood }]
+}

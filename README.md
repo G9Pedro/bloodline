@@ -1,5 +1,142 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# Hemodocs
+# bloodline
 
-Created in [T3 Code](https://t3.codes).
+Fast docs sites from plain Markdown, written in [Blood](https://github.com/anomalyco/blood).
+One binary, no Node, no config language. Pages are static HTML that read well with scripts
+off. A 4 KB script adds search, tabs, copy buttons and the theme toggle.
+
+```sh
+bloodline dev            # serve on 127.0.0.1:3000, rebuild and reload on save
+bloodline check          # broken links, anchors, files, includes; exit 1 on errors
+bloodline build --out _site
+```
+
+## A docs folder
+
+```
+docs/
+  bloodline.md           settings and sidebar
+  index.md               /docs/
+  start/install.md       /docs/start/install/
+  start/index.md         /docs/start/
+  img/shot.png           copied as is
+```
+
+Files and folders starting with `.` or `_` are skipped, so drafts and partials stay out.
+
+`bloodline.md` holds the settings in frontmatter and the sidebar in its body:
+
+```md
+---
+title: Marrow
+description: Minecraft mods in Blood.
+url: https://marrowmc.com
+base: /docs/
+repo: https://github.com/MarrowMC/marrow
+edit: https://github.com/MarrowMC/marrow/edit/main/site/content/docs/
+accent: #e5484d
+src: ../..
+link: API | /api/
+css: /fonts/fonts.css
+---
+
+- [Welcome](index.md)
+
+## Start
+
+- [Install](start/install.md)
+  - [Windows](start/windows.md)
+- [Changelog](https://github.com/MarrowMC/marrow/releases)
+```
+
+`## Group` starts a sidebar group. Indent two spaces per level to nest. A folder entry opens
+when it holds the current page.
+
+## Pages
+
+A page is Markdown (GFM) with `title` and `description` frontmatter. The first `# Heading` is
+the title if there is no `title`. The description is the lead line, the meta description,
+the search summary and the `llms.txt` entry, so `check` warns when it is missing.
+
+- Links between pages are relative `.md` paths: `[Install](start/install.md#path)`. They
+  become page URLs, and `check` fails when the page or the heading is missing.
+- `## Heading {#id}` sets a heading id. Ids are otherwise slugs of the text.
+- `![alt](shot.png)` is lazy-loaded; `.mp4`, `.webm` and `.mov` become muted looping videos.
+- GitHub alerts are callouts: `> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`,
+  `[!CAUTION]`, with an optional title after the marker.
+
+### Code
+
+````md
+```java title="Registry.java" label=Before {2,4-5}
+...
+```
+````
+
+Code is highlighted at build time. `{2,4-5}` marks lines. `title` (or `file`) captions the
+block and `label` tags it.
+
+**Docs compiled from the code.** `src=` fills a block from a file under `src`:
+
+````md
+```blood src=examples/ruby/src/main.blood#region init
+```
+````
+
+The fragment is `#L10-L24`, `#L10-24` or `#region name` (the lines between `#region name` and
+`#endregion`, in any comment syntax). Included code is dedented. `check` fails when the file,
+lines or region are gone, so a refactor that breaks a page fails CI instead of the reader.
+
+### Blocks
+
+Seven blocks, each `:::name` to `:::`, nestable:
+
+| Block | Does |
+|---|---|
+| `:::tabs` | code blocks as tabs, named by `label` |
+| `:::compare` | code blocks side by side (stacked on narrow screens) |
+| `:::steps` | a numbered list as steps |
+| `:::files` | a nested list as a file tree |
+| `:::cards` | a list of links as cards |
+| `:::details Summary` | a collapsed section |
+| `:::filter Placeholder` | a search box that filters the table or list inside |
+
+## Output
+
+`build` writes, under `--out`:
+
+- `slug/index.html` for each page, with the sidebar, table of contents, previous and next
+  links, and speculation rules that prerender likely next pages.
+- `slug.md` next to it: the page as Markdown with includes filled in. "Copy Markdown" uses it.
+- `llms.txt` (every page and its summary, grouped like the sidebar) and `llms-full.txt`
+  (every page in reading order).
+- `search.json`, fetched the first time search opens (Ctrl K, Cmd K or `/`).
+- `_bl/app.HASH.css` and `_bl/app.HASH.js`, safe to cache forever.
+- Every other file in the docs folder, copied.
+
+## For agents
+
+Docs facts come from the compiler, not from an agent: `src=` includes pull real code, and
+`check` proves every link, anchor, file and include. Agents write prose and use:
+
+- `bloodline check --json`: problems as `[{"file","line","level","msg"}]`.
+- `bloodline find QUERY [--json]`: the site search, ranked, with file and heading.
+- `bloodline show PAGE`: a page as Markdown, includes filled in.
+- `llms.txt`, `llms-full.txt` and the `.md` twin of every page on the live site.
+
+Run `bloodline check` in CI next to the tests.
+
+## Build
+
+Needs Blood 0.0.19 and Clang 16+.
+
+```sh
+blood pkg fetch
+blood test
+blood build -o bloodline
+```
+
+The code is small on purpose: `page.blood` renders Markdown, `code.blood` highlights,
+`site.blood` loads a folder, `build.blood` makes files, `theme.blood` is the HTML, CSS and
+script, `check.blood` finds problems, `serve.blood` is the dev server and `main.blood` the CLI.

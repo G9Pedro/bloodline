@@ -1,0 +1,132 @@
+namespace bloodline
+
+priv fn render_str(src: str) -> Render {
+    let r = Render.new("guide/page.md", "guide/page", "/docs/")
+    let f = split_front(src)
+    render_page(mut r, f.body, f.line)
+    r
+}
+
+priv fn html_of(r: Render) -> str {
+    r.out.to_str() ?? ""
+}
+
+test "frontmatter splits off and keeps the body line" {
+    let f = split_front("---\ntitle: Hello\ndescription: \"A page\"\n---\n# Body\n")
+    assert meta_get(f.meta, "title") == "Hello"
+    assert meta_get(f.meta, "description") == "A page"
+    assert meta_get(f.meta, "nope") == ""
+    assert f.body == "# Body\n"
+    assert f.line == 5
+}
+
+test "no frontmatter keeps the whole source" {
+    let f = split_front("# Title\n")
+    assert f.meta.len() == 0
+    assert f.line == 1
+}
+
+test "slugify makes stable ids" {
+    assert slugify("Hello, World!") == "hello-world"
+    assert slugify("1. Manifest: neoforge.mods.toml") == "1-manifest-neoforge-mods-toml"
+    assert slug_of("index.md") == ""
+    assert slug_of("guides/index.md") == "guides"
+    assert slug_of("coming-from-neoforge.md") == "coming-from-neoforge"
+}
+
+test "the first h1 becomes the title, later headings get ids and a toc" {
+    let r = render_str("# My page\n\nIntro.\n\n## First part\n\n### Detail {#custom}\n\n## First part\n")
+    let h = html_of(r)
+    assert r.title == "My page"
+    assert !h.contains("<h1")
+    assert h.contains("<h2 id=\"first-part\"><a class=\"anchor\" href=\"#first-part\">First part</a></h2>")
+    assert h.contains("<h3 id=\"custom\">")
+    assert h.contains("id=\"first-part-1\"")
+    assert r.toc.len() == 3
+    assert r.toc[1].id == "custom"
+    assert r.toc[1].text == "Detail"
+}
+
+test "github alerts become callouts with titles" {
+    let h = html_of(render_str("> [!WARNING] Careful now\n> Body *text*.\n\n> [!TIP]\n> Short.\n\n> plain quote\n"))
+    assert h.contains("<div class=\"callout warning\"><p class=\"callout-title\">Careful now</p>")
+    assert h.contains("<p>Body <em>text</em>.</p>")
+    assert h.contains("<div class=\"callout tip\"><p class=\"callout-title\">Tip</p>")
+    assert h.contains("<blockquote>")
+    assert !h.contains("[!")
+}
+
+test "links to markdown files become page urls and are recorded" {
+    let r = render_str("See [a](other.md#part), [b](../root.md), [c](#here), [d](https://x.dev) and [e](/docs/z/).\n")
+    let h = html_of(r)
+    assert h.contains("href=\"/docs/guide/other/#part\"")
+    assert h.contains("href=\"/docs/root/\"")
+    assert h.contains("href=\"#here\"")
+    assert h.contains("href=\"https://x.dev\"")
+    assert r.refs.len() == 4
+    assert r.refs[0].slug == "guide/other"
+    assert r.refs[0].anchor == "part"
+    assert r.refs[2].slug == "guide/page"
+    assert r.refs[3].slug == "z"
+}
+
+test "images resolve next to the page and videos become video tags" {
+    let r = render_str("![A shot](img/a.png)\n\n![Clip](clip.mp4)\n")
+    let h = html_of(r)
+    assert h.contains("<img src=\"/docs/guide/img/a.png\" alt=\"A shot\" loading=\"lazy\"")
+    assert h.contains("<video src=\"/docs/guide/clip.mp4\"")
+    assert r.refs.len() == 2
+    assert r.refs[0].asset
+}
+
+test "tables are wrapped and aligned" {
+    let h = html_of(render_str("| A | B |\n|---|:-:|\n| 1 | `two` |\n| 3 | 4 |\n"))
+    assert h.contains("<div class=\"table\"><table>")
+    assert h.contains("<th style=\"text-align:center\">B</th>")
+    assert h.contains("<td style=\"text-align:center\"><code>two</code></td>")
+    assert h.contains("<td>3</td>")
+}
+
+test "code fences carry titles, labels and highlighted lines" {
+    let h = html_of(render_str("```blood title=\"main.blood\" label=Marrow {2}\nfn a() {}\nlet b = 1\n```\n"))
+    assert h.contains("<figure class=\"code\" data-lang=\"blood\"><figcaption><span class=\"label\">Marrow</span>main.blood</figcaption>")
+    assert h.contains("<span class=\"hl\">")
+    assert h.contains("<span class=\"k\">fn</span>")
+}
+
+test "tabs build their buttons from the fence labels" {
+    let h = html_of(render_str(":::tabs\n```sh label=npm\nnpm i\n```\n```sh label=bun\nbun add\n```\n:::\n"))
+    assert h.contains("<div class=\"tabs\"><div class=\"tablist\" role=\"tablist\"><button role=\"tab\" aria-selected=\"true\">npm</button><button role=\"tab\" aria-selected=\"false\">bun</button></div>")
+}
+
+test "blocks nest and fenced code hides block markers" {
+    let r = render_str(":::details More\nText.\n\n:::steps\n1. One\n:::\n\n```md\n:::tabs\n```\n:::\n\nAfter.\n")
+    let h = html_of(r)
+    assert h.contains("<details class=\"details\"><summary>More</summary>")
+    assert h.contains("<div class=\"steps\">")
+    assert h.contains(":::tabs")
+    assert h.contains("<p>After.</p>")
+    assert r.issues.len() == 0
+}
+
+test "unknown and unclosed blocks are reported with lines" {
+    let r = render_str("Intro.\n\n:::bogus\nx\n:::\n\n:::steps\nnever closed\n")
+    assert r.issues.len() == 2
+    assert r.issues[0].line == 3
+    assert r.issues[1].line == 7
+}
+
+test "search sections follow h2 and h3" {
+    let r = render_str("Lead text.\n\n## Install\n\nRun `marrow new`.\n")
+    assert r.sections.len() == 2
+    assert r.sections[0].id == ""
+    assert r.sections[0].text == "Lead text."
+    assert r.sections[1].id == "install"
+    assert r.sections[1].text == "Run marrow new."
+}
+
+test "link lines point at the source line" {
+    let r = render_str("---\ntitle: T\n---\n\nFirst.\n\nSee [x](x.md).\n")
+    assert r.refs.len() == 1
+    assert r.refs[0].line == 7
+}

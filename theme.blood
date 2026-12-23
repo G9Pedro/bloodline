@@ -1,0 +1,415 @@
+namespace bloodline
+
+// The page shell, stylesheet and script. Pages are plain HTML that read well with
+// scripts off; the script adds search, copy buttons, tabs, filters and the theme toggle.
+
+/// Sets the theme and the `js` class before first paint, so nothing flashes.
+pub const BOOT: str = r#"<script>try{var t=localStorage.getItem('bl-theme')||(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark');document.documentElement.dataset.theme=t}catch(e){}document.documentElement.classList.add('js')</script>"#
+
+priv const ICON_MENU: str = r#"<svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>"#
+priv const ICON_SEARCH: str = r#"<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>"#
+priv const ICON_THEME: str = r#"<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor"/></svg>"#
+priv const ICON_GITHUB: str = r#"<svg viewBox="0 0 24 24"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg>"#
+
+/// The stylesheet. Dark by default, light with `data-theme=light`; `--accent` brands it.
+pub const CSS: str = r#"
+:root{--bg:#09090b;--bg2:#0f0f12;--bg3:#18181c;--fg:#ececef;--fg2:#a1a1aa;--fg3:#71717a;--line:#1e1e23;--line2:#2b2b32;--accent:#8b9cff;
+--k:#c4a1ff;--s:#9ee2b8;--c:#6b6b76;--n:#ffb86b;--t:#7cc7ff;--f:#8fb3ff;--p:#e6c07b;--o:#a1a1aa;
+--font:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--mono:ui-monospace,"SF Mono","Cascadia Code",Menlo,Consolas,monospace;
+--side:272px;--toc:224px;--top:56px;color-scheme:dark}
+[data-theme=light]{--bg:#fff;--bg2:#fafafa;--bg3:#f2f2f4;--fg:#18181b;--fg2:#52525b;--fg3:#80808a;--line:#ececef;--line2:#dedee3;
+--k:#7c3aed;--s:#047857;--c:#8a8a93;--n:#c2410c;--t:#0369a1;--f:#1d4ed8;--p:#a16207;--o:#52525b;color-scheme:light}
+*,*::before,*::after{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;scroll-padding-top:calc(var(--top) + 24px)}
+body{margin:0;background:var(--bg);color:var(--fg);font:15.5px/1.7 var(--font);-webkit-font-smoothing:antialiased}
+a{color:inherit}
+.skip{position:absolute;left:-999px}
+.skip:focus{left:12px;top:12px;z-index:99;padding:8px 12px;background:var(--bg)}
+.top{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:8px;height:var(--top);padding:0 20px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--bg) 84%,transparent);backdrop-filter:blur(12px)}
+.brand{display:flex;align-items:center;gap:10px;margin-right:12px;font-weight:650;letter-spacing:-.01em;text-decoration:none;white-space:nowrap}
+.brand img{height:22px}
+.brand i{width:18px;height:18px;border-radius:5px;background:var(--accent)}
+.links{display:flex;gap:2px}
+.links a{padding:6px 10px;border-radius:8px;color:var(--fg2);font-size:14px;text-decoration:none}
+.links a:hover{color:var(--fg);background:var(--bg3)}
+.sp{flex:1}
+.search-btn{display:flex;align-items:center;gap:8px;width:240px;height:34px;margin-right:4px;padding:0 6px 0 10px;border:1px solid var(--line2);border-radius:9px;background:var(--bg2);color:var(--fg3);font:inherit;font-size:13.5px;cursor:pointer}
+.search-btn:hover{border-color:var(--fg3);color:var(--fg2)}
+kbd{margin-left:auto;padding:1px 6px;border:1px solid var(--line2);border-radius:5px;background:var(--bg);color:var(--fg3);font:11px/1.6 var(--mono)}
+.icon{display:grid;place-items:center;width:34px;height:34px;padding:0;border:0;border-radius:9px;background:none;color:var(--fg2);cursor:pointer}
+.icon:hover{color:var(--fg);background:var(--bg3)}
+svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.menu{display:none}
+.layout{display:grid;grid-template-columns:var(--side) minmax(0,1fr) var(--toc);max-width:1440px;margin:0 auto}
+.side{position:sticky;top:var(--top);height:calc(100vh - var(--top));overflow-y:auto;padding:20px 12px 48px 20px;border-right:1px solid var(--line);scrollbar-width:thin}
+.side .group{margin:24px 0 6px 10px;color:var(--fg3);font-size:12px;font-weight:600;letter-spacing:.05em;text-transform:uppercase}
+.side .group:first-child{margin-top:4px}
+.side ul{margin:0;padding:0;list-style:none}
+.side ul ul{margin:2px 0 4px 14px;padding-left:8px;border-left:1px solid var(--line)}
+.side a{display:block;padding:5px 10px;border-radius:7px;color:var(--fg2);font-size:14px;line-height:1.45;text-decoration:none}
+.side a:hover{color:var(--fg);background:var(--bg3)}
+.side a[aria-current]{color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent);font-weight:500}
+.side summary{display:flex;align-items:center;list-style:none;cursor:pointer}
+.side summary::-webkit-details-marker{display:none}
+.side summary a{flex:1}
+.side summary::after{content:"";width:6px;height:6px;margin:0 10px 0 6px;border:solid var(--fg3);border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);transition:transform .15s}
+.side details[open]>summary::after{transform:rotate(45deg)}
+main{min-width:0;padding:48px 56px 96px}
+article{max-width:780px;margin:0 auto}
+.eyebrow{margin:0 0 10px;color:var(--accent);font-size:13.5px;font-weight:600}
+h1{margin:0;font-size:2.3rem;font-weight:700;line-height:1.15;letter-spacing:-.028em}
+.lead{margin:14px 0 0;color:var(--fg2);font-size:1.12rem;line-height:1.6}
+.actions{display:flex;gap:8px;margin-top:22px}
+.btn{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 11px;border:1px solid var(--line2);border-radius:8px;background:var(--bg2);color:var(--fg2);font:inherit;font-size:13px;text-decoration:none;cursor:pointer}
+.btn:hover{border-color:var(--fg3);color:var(--fg)}
+.prose{margin-top:36px}
+.prose>:first-child{margin-top:0}
+.prose h2{margin:2.4em 0 .7em;font-size:1.5rem;line-height:1.3;letter-spacing:-.02em}
+.prose h3{margin:1.9em 0 .5em;font-size:1.18rem;letter-spacing:-.01em}
+.prose h4{margin:1.6em 0 .4em;font-size:1rem}
+.anchor{text-decoration:none}
+.anchor:hover::after{content:" #";color:var(--fg3)}
+.prose p,.prose ul,.prose ol{margin:1em 0}
+.prose li{margin:.3em 0}
+.prose li::marker{color:var(--fg3)}
+.prose a:not(.anchor){text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--accent) 55%,transparent);text-decoration-thickness:1.5px;text-underline-offset:3px}
+.prose a:not(.anchor):hover{text-decoration-color:var(--accent)}
+.prose strong{font-weight:600}
+.prose hr{margin:2.5em 0;border:0;border-top:1px solid var(--line)}
+.prose img,.prose video{display:block;max-width:100%;height:auto;margin:1.5em 0;border:1px solid var(--line);border-radius:12px}
+.prose blockquote{margin:1.4em 0;padding:2px 18px;border-left:3px solid var(--line2);color:var(--fg2)}
+:not(pre)>code{padding:.15em .4em;border:1px solid var(--line);border-radius:6px;background:var(--bg3);font:.86em var(--mono)}
+.table{margin:1.6em 0;overflow-x:auto;border:1px solid var(--line);border-radius:12px}
+table{width:100%;border-collapse:collapse;font-size:14px;line-height:1.55}
+th,td{padding:10px 14px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{background:var(--bg2);font-weight:600;white-space:nowrap}
+tr:last-child td{border-bottom:0}
+figure.code{position:relative;margin:1.5em 0;overflow:hidden;border:1px solid var(--line);border-radius:12px;background:var(--bg2)}
+figcaption{display:flex;align-items:center;gap:10px;padding:9px 14px;border-bottom:1px solid var(--line);color:var(--fg2);font:12.5px var(--mono)}
+.label{color:var(--accent);font:600 11px var(--font);letter-spacing:.05em;text-transform:uppercase}
+pre{margin:0;padding:16px 18px;overflow-x:auto;font:13.5px/1.65 var(--mono);tab-size:4}
+pre code{font:inherit}
+.hl{display:block;margin:0 -18px;padding:0 15px;border-left:3px solid var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.k{color:var(--k)}.s{color:var(--s)}.c{color:var(--c);font-style:italic}.n{color:var(--n)}.t{color:var(--t)}.f{color:var(--f)}.p{color:var(--p)}.o{color:var(--o)}.a{color:var(--s)}.d{color:#f87171}.i{color:var(--t)}
+.copy{position:absolute;top:6px;right:6px;height:26px;opacity:0;transition:opacity .15s}
+figure.code:hover .copy,.copy:focus-visible{opacity:1}
+.callout{--cc:#60a5fa;margin:1.5em 0;padding:14px 18px;border:1px solid color-mix(in srgb,var(--cc) 30%,transparent);border-radius:12px;background:color-mix(in srgb,var(--cc) 7%,transparent)}
+.callout>:last-child{margin-bottom:0}
+.callout>:nth-child(2){margin-top:0}
+.callout-title{margin:0 0 4px!important;color:var(--cc);font-size:14px;font-weight:600}
+.callout.tip{--cc:#34d399}.callout.important{--cc:#a78bfa}.callout.warning{--cc:#fbbf24}.callout.caution{--cc:#f87171}
+.tabs{margin:1.5em 0}
+.tablist{display:none;gap:4px;margin-bottom:8px}
+.js .tablist{display:flex}
+.tablist button{height:28px;padding:0 11px;border:1px solid transparent;border-radius:7px;background:none;color:var(--fg3);font:500 13px var(--font);cursor:pointer}
+.tablist button:hover{color:var(--fg)}
+.tablist button[aria-selected=true]{border-color:var(--line2);background:var(--bg2);color:var(--fg)}
+.tabs figure.code,.compare figure.code{margin:0 0 12px;min-width:0}
+.js .tabs .bare,.js .tabs .label{display:none}
+.compare{display:grid;gap:0 12px;margin:1.5em 0}
+@media(min-width:1180px){.compare{grid-template-columns:1fr 1fr}}
+details.details{margin:1.4em 0;border:1px solid var(--line);border-radius:12px;background:var(--bg2)}
+details.details>summary{padding:11px 16px;font-weight:500;cursor:pointer}
+details.details>div{padding:0 16px 2px;border-top:1px solid var(--line)}
+.steps>ol{padding-left:0;list-style:none;counter-reset:s}
+.steps>ol>li{position:relative;margin:0 0 1.5em;padding-left:44px;counter-increment:s}
+.steps>ol>li::before{content:counter(s);position:absolute;left:0;top:0;display:grid;place-items:center;width:28px;height:28px;border:1px solid var(--line2);border-radius:50%;background:var(--bg3);font:600 13px var(--font)}
+.steps>ol>li:not(:last-child)::after{content:"";position:absolute;left:14px;top:34px;bottom:-1.3em;width:1px;background:var(--line2)}
+.files{margin:1.4em 0;padding:12px 16px;border:1px solid var(--line);border-radius:12px;background:var(--bg2);font:13.5px/1.9 var(--mono)}
+.files ul{margin:0!important;padding-left:18px;list-style:none}
+.files>ul{padding-left:0}
+.files li{margin:0!important}
+.files code{padding:0;border:0;background:none}
+.cards>ul{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;padding:0;list-style:none}
+.cards li{margin:0!important;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:var(--bg2);transition:border-color .15s}
+.cards li:hover{border-color:var(--accent)}
+.cards li a{font-weight:600;text-decoration:none!important}
+.filter-input{width:100%;height:38px;margin:.5em 0 .5em;padding:0 12px;border:1px solid var(--line2);border-radius:10px;background:var(--bg2);color:var(--fg);font:inherit}
+.page-foot{margin-top:64px;padding-top:24px;border-top:1px solid var(--line)}
+.edit{color:var(--fg3);font-size:13.5px;text-decoration:none}
+.edit:hover{color:var(--fg)}
+.pager{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:20px}
+.pager a{display:block;padding:14px 16px;border:1px solid var(--line);border-radius:12px;font-weight:500;text-decoration:none;transition:border-color .15s}
+.pager a:hover{border-color:var(--accent)}
+.pager small{display:block;color:var(--fg3);font-size:12.5px;font-weight:400}
+.pager .next{grid-column:2;text-align:right}
+.toc{position:sticky;top:var(--top);height:calc(100vh - var(--top));overflow-y:auto;padding:48px 20px 40px 8px;font-size:13.5px}
+.toc-title{margin:0 0 10px;font-size:13px;font-weight:600}
+.toc ul{margin:0;padding:0;list-style:none;border-left:1px solid var(--line)}
+.toc a{display:block;margin-left:-1px;padding:4px 0 4px 14px;border-left:1px solid transparent;color:var(--fg3);line-height:1.45;text-decoration:none}
+.toc .d3 a{padding-left:26px}
+.toc a:hover{color:var(--fg)}
+.toc a.on{border-left-color:var(--accent);color:var(--accent)}
+dialog.search{width:min(640px,calc(100vw - 32px));max-height:min(560px,76vh);margin:12vh auto auto;padding:0;overflow:hidden;border:1px solid var(--line2);border-radius:14px;background:var(--bg);color:var(--fg);box-shadow:0 24px 80px rgba(0,0,0,.45)}
+dialog.search::backdrop{background:rgba(0,0,0,.5)}
+.search input{width:100%;height:52px;padding:0 18px;border:0;border-bottom:1px solid var(--line);outline:0;background:none;color:var(--fg);font:inherit;font-size:16px}
+.search ul{max-height:calc(min(560px,76vh) - 53px);margin:0;padding:6px;overflow-y:auto;list-style:none}
+.search li a{display:block;padding:9px 12px;border-radius:9px;text-decoration:none}
+.search li b{display:block;font-size:14px;font-weight:500}
+.search li span{display:block;overflow:hidden;color:var(--fg3);font-size:13px;text-overflow:ellipsis;white-space:nowrap}
+.search li a.on{background:var(--bg3)}
+.search mark{background:none;color:var(--accent)}
+.search .empty{padding:24px;color:var(--fg3);text-align:center}
+@media(max-width:1200px){.layout{grid-template-columns:var(--side) minmax(0,1fr)}.toc{display:none}}
+@media(max-width:860px){.layout{display:block}.menu{display:grid}.links,.search-btn span,.search-btn kbd{display:none}
+.search-btn{justify-content:center;width:34px;padding:0;border:0;background:none}
+.side{position:fixed;inset:var(--top) 0 0 0;z-index:20;height:auto;padding:16px 20px;border:0;background:var(--bg);transform:translateX(-100%);transition:transform .2s}
+.nav-open .side{transform:none}main{padding:32px 20px 72px}h1{font-size:1.85rem}}
+@media print{.top,.side,.toc,.actions,.pager{display:none}.layout{display:block}}
+"#
+
+/// The page script: theme, menu, copy, tabs, filters, table of contents and search.
+pub const JS: str = r#"
+(()=>{
+const d=document,h=d.documentElement,B=h.dataset.base;
+const $=(s,e=d)=>e.querySelector(s),$$=(s,e=d)=>[...e.querySelectorAll(s)];
+$('.theme')?.addEventListener('click',()=>{const t=h.dataset.theme=='light'?'dark':'light';h.dataset.theme=t;try{localStorage.setItem('bl-theme',t)}catch(e){}});
+$('.menu')?.addEventListener('click',e=>{e.currentTarget.setAttribute('aria-expanded',h.classList.toggle('nav-open'))});
+$('.side [aria-current]')?.scrollIntoView({block:'center'});
+if(/Mac|iP/.test(navigator.platform)){const k=$('.search-btn kbd');if(k)k.textContent='⌘K'}
+const copy=(t,b)=>navigator.clipboard.writeText(t).then(()=>{const o=b.textContent;b.textContent='Copied';setTimeout(()=>b.textContent=o,1200)});
+for(const f of $$('figure.code')){const b=d.createElement('button');b.className='btn copy';b.type='button';b.textContent='Copy';b.onclick=()=>copy($('pre',f).innerText,b);f.append(b)}
+$('.copy-md')?.addEventListener('click',async e=>{const b=e.currentTarget;copy(await(await fetch(b.dataset.md)).text(),b)});
+for(const t of $$('.tabs')){const bs=$$('[role=tab]',t),fs=$$(':scope>figure',t);const show=i=>{bs.forEach((b,j)=>b.setAttribute('aria-selected',i==j));fs.forEach((f,j)=>f.hidden=i!=j)};bs.forEach((b,i)=>b.onclick=()=>show(i));show(0)}
+for(const w of $$('.filter')){const i=$('input',w);i.oninput=()=>{const q=i.value.toLowerCase().trim();for(const r of $$('tbody tr,li',w))r.hidden=!!q&&!r.textContent.toLowerCase().includes(q)}}
+const tl=$$('.toc a');
+if(tl.length){const m=new Map(tl.map(a=>[decodeURIComponent(a.hash.slice(1)),a]));let cur;
+const io=new IntersectionObserver(es=>{for(const e of es)if(e.isIntersecting){cur?.classList.remove('on');cur=m.get(e.target.id);cur?.classList.add('on')}},{rootMargin:'0px 0px -75% 0px'});
+for(const id of m.keys()){const el=d.getElementById(id);if(el)io.observe(el)}}
+let idx,dlg,inp,ul,sel=0,hits=[];
+const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]);
+const rx=w=>new RegExp('('+w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+')','gi');
+function snip(t,ws){const l=t.toLowerCase();let i=-1;for(const w of ws){const j=l.indexOf(w);if(j>=0&&(i<0||j<i))i=j}
+const a=Math.max(0,i-40);let s=esc((a?'…':'')+t.slice(a,a+160));for(const w of ws)s=s.replace(rx(w),'<mark>$1</mark>');return s}
+function draw(ws){ul.innerHTML=hits.length?hits.map(([,p,s],i)=>'<li><a href="'+p.u+(s[0]?'#'+s[0]:'')+'"'+(i==sel?' class="on"':'')+'><b>'+esc(p.t)+(s[1]?' › '+esc(s[1]):'')+'</b><span>'+snip(s[2]||p.d||'',ws)+'</span></a></li>').join(''):'<li class="empty">'+(inp.value?'No results':'Search titles, headings and text')+'</li>'}
+function run(){const ws=inp.value.toLowerCase().trim().split(/\s+/).filter(Boolean);hits=[];
+if(idx&&ws.length){for(const p of idx)for(const s of p.s){const T=(p.t+' '+s[1]).toLowerCase(),X=s[2].toLowerCase();let sc=0;
+for(const w of ws){const a=T.includes(w);if(!a&&!X.includes(w)){sc=0;break}sc+=a?(s[1]?6:10):1}if(sc)hits.push([sc,p,s])}
+hits.sort((a,b)=>b[0]-a[0]);hits=hits.slice(0,30)}sel=0;draw(ws)}
+function key(e){const n=hits.length;if((e.key=='ArrowDown'||e.key=='ArrowUp')&&n){e.preventDefault();sel=(sel+(e.key=='ArrowDown'?1:n-1))%n;
+$$('a',ul).forEach((a,i)=>a.classList.toggle('on',i==sel));$('a.on',ul)?.scrollIntoView({block:'nearest'})}
+else if(e.key=='Enter'){const a=$('a.on',ul);if(a){dlg.close();location.href=a.href}}}
+async function open(){if(!dlg){dlg=d.createElement('dialog');dlg.className='search';
+dlg.innerHTML='<input type="search" placeholder="Search docs" aria-label="Search docs" autocomplete="off"><ul></ul>';d.body.append(dlg);
+inp=$('input',dlg);ul=$('ul',dlg);inp.oninput=run;inp.onkeydown=key;dlg.onclick=e=>{if(e.target==dlg||e.target.closest('a'))dlg.close()}}
+dlg.showModal();inp.select();if(!idx){draw([]);idx=await(await fetch(B+'search.json')).json()}run()}
+$('.search-btn')?.addEventListener('click',open);
+d.addEventListener('keydown',e=>{if((e.key=='k'&&(e.metaKey||e.ctrlKey))||(e.key=='/'&&!/INPUT|TEXTAREA/.test(d.activeElement.tagName))){e.preventDefault();open()}});
+})();
+"#
+
+/// `src` with each line trimmed and blank lines dropped; `join` goes between lines.
+pub fn squeeze(src: str, join: str) -> str {
+    let o = std.bytes.Bytes.with_capacity(src.len())
+    for row in src.split("\n") {
+        let t = row.trim()
+        if t.is_empty() { continue }
+        if o.len() > 0 { o.push_str(join) }
+        o.push_str(t)
+    }
+    o.to_str() ?? ""
+}
+
+/// Appends the sidebar, marking page `slug` current and opening the folders around it.
+pub fn nav_html(mut o: std.bytes.Bytes, nav: [NavItem], base: str, slug: str) {
+    let depth: u64 = 0
+    let group: str = "\n"
+    for k in 0..nav.len() {
+        let it = nav[k].clone()
+        if it.group != group {
+            while depth > 0 {
+                o.push_str("</ul></details></li>")
+                depth -= 1
+            }
+            if group != "\n" { o.push_str("</ul>") }
+            group = it.group.clone()
+            if !group.is_empty() {
+                o.push_str("<p class=\"group\">")
+                esc(mut o, group)
+                o.push_str("</p>")
+            }
+            o.push_str("<ul>")
+        }
+        while depth > it.depth {
+            o.push_str("</ul></details></li>")
+            depth -= 1
+        }
+        let kids = k + 1 < nav.len() && nav[k + 1].group == it.group && nav[k + 1].depth > it.depth
+        if kids {
+            o.push_str(if holds(nav, k, slug) { "<li><details open><summary>" } else { "<li><details><summary>" })
+        } else {
+            o.push_str("<li>")
+        }
+        let href = if it.href.is_empty() { page_url(base, it.slug) } else { it.href.clone() }
+        o.push_str("<a href=\"")
+        esc(mut o, href)
+        o.push_str(if it.href.is_empty() && it.slug == slug { "\" aria-current=\"page\">" } else { "\">" })
+        esc(mut o, it.label)
+        o.push_str("</a>")
+        if kids {
+            o.push_str("</summary><ul>")
+            depth += 1
+        } else {
+            o.push_str("</li>")
+        }
+    }
+    while depth > 0 {
+        o.push_str("</ul></details></li>")
+        depth -= 1
+    }
+    if group != "\n" { o.push_str("</ul>") }
+}
+
+/// True when item `k` or one of the items nested under it is page `slug`.
+priv fn holds(nav: [NavItem], k: u64, slug: str) -> bool {
+    if nav[k].href.is_empty() && nav[k].slug == slug { return true }
+    let j = k + 1
+    while j < nav.len() && nav[j].group == nav[k].group && nav[j].depth > nav[k].depth {
+        if nav[j].href.is_empty() && nav[j].slug == slug { return true }
+        j += 1
+    }
+    false
+}
+
+/// The pages in reading order: the sidebar first, then pages it leaves out.
+pub fn reading_order(s: Site) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let seen: Set<u64> = Set.new()
+    for it in s.nav {
+        if !it.href.is_empty() { continue }
+        if s.by_slug.lookup(it.slug) is .Some(i) {
+            if seen.insert(i) { out.push(i) }
+        }
+    }
+    for i in 0..s.pages.len() {
+        if seen.insert(i) { out.push(i) }
+    }
+    out
+}
+
+/// One full HTML page.
+pub fn shell(s: Site, order: [u64], at: u64, css: str, js: str, dev: bool) -> str {
+    let c = s.cfg.clone()
+    let i = order[at]
+    let p = s.pages[i].clone()
+    let base = c.base.clone()
+    let o = std.bytes.Bytes.with_capacity(p.html.len() + 16384)
+    o.push_str("<!doctype html><html lang=\"en\" data-base=\"$base\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>")
+    esc(mut o, p.title)
+    if p.title != c.title {
+        o.push_str(" · ")
+        esc(mut o, c.title)
+    }
+    o.push_str("</title>")
+    let desc = if p.description.is_empty() { c.description.clone() } else { p.description.clone() }
+    if !desc.is_empty() {
+        o.push_str("<meta name=\"description\" content=\"")
+        esc(mut o, desc)
+        o.push_str("\"><meta property=\"og:description\" content=\"")
+        esc(mut o, desc)
+        o.push_str("\">")
+    }
+    o.push_str("<meta property=\"og:title\" content=\"")
+    esc(mut o, p.title)
+    o.push_str("\"><meta property=\"og:type\" content=\"article\">")
+    let url = page_url(base, p.slug)
+    if !c.url.is_empty() {
+        o.push_str("<link rel=\"canonical\" href=\"")
+        esc(mut o, "${c.url}$url")
+        o.push_str("\">")
+    }
+    o.push_str("<link rel=\"alternate\" type=\"text/markdown\" href=\"${base}${p.file}\">")
+    o.push_str("<link rel=\"stylesheet\" href=\"$base$css\">")
+    for sheet in c.css {
+        o.push_str("<link rel=\"stylesheet\" href=\"")
+        esc(mut o, sheet)
+        o.push_str("\">")
+    }
+    if !c.accent.is_empty() {
+        o.push_str("<style>:root{--accent:")
+        esc(mut o, c.accent)
+        o.push_str("}</style>")
+    }
+    o.push_str(BOOT)
+    o.push_str("<script type=\"speculationrules\">{\"prerender\":[{\"where\":{\"href_matches\":\"$base*\"},\"eagerness\":\"moderate\"}]}</script>")
+    o.push_str("<script src=\"$base$js\" defer></script></head><body><a class=\"skip\" href=\"#content\">Skip to content</a>")
+    o.push_str("<header class=\"top\"><button class=\"icon menu\" type=\"button\" aria-label=\"Menu\" aria-expanded=\"false\">$ICON_MENU</button><a class=\"brand\" href=\"$base\">")
+    if c.logo.is_empty() {
+        o.push_str("<i></i>")
+    } else {
+        o.push_str("<img src=\"")
+        esc(mut o, c.logo)
+        o.push_str("\" alt=\"\">")
+    }
+    esc(mut o, c.title)
+    o.push_str("</a><nav class=\"links\">")
+    for l in c.links {
+        o.push_str("<a href=\"")
+        esc(mut o, l.href)
+        o.push_str("\">")
+        esc(mut o, l.label)
+        o.push_str("</a>")
+    }
+    o.push_str("</nav><span class=\"sp\"></span><button class=\"search-btn\" type=\"button\" aria-label=\"Search\">$ICON_SEARCH<span>Search</span><kbd>Ctrl K</kbd></button>")
+    if !c.repo.is_empty() {
+        o.push_str("<a class=\"icon\" href=\"")
+        esc(mut o, c.repo)
+        o.push_str("\" aria-label=\"Source\">$ICON_GITHUB</a>")
+    }
+    o.push_str("<button class=\"icon theme\" type=\"button\" aria-label=\"Toggle theme\">$ICON_THEME</button></header>")
+    o.push_str("<div class=\"layout\"><aside class=\"side\"><nav aria-label=\"Docs\">")
+    nav_html(mut o, s.nav, base, p.slug)
+    o.push_str("</nav></aside><main id=\"content\"><article><header>")
+    if !p.group.is_empty() {
+        o.push_str("<p class=\"eyebrow\">")
+        esc(mut o, p.group)
+        o.push_str("</p>")
+    }
+    o.push_str("<h1>")
+    esc(mut o, p.title)
+    o.push_str("</h1>")
+    if !p.description.is_empty() {
+        o.push_str("<p class=\"lead\">")
+        esc(mut o, p.description)
+        o.push_str("</p>")
+    }
+    o.push_str("<div class=\"actions\"><button class=\"btn copy-md\" type=\"button\" data-md=\"${base}${p.file}\">Copy Markdown</button>")
+    o.push_str("<a class=\"btn\" href=\"${base}${p.file}\">.md</a></div></header><div class=\"prose\">")
+    o.push_str(p.html)
+    o.push_str("</div><footer class=\"page-foot\">")
+    if !c.edit.is_empty() {
+        o.push_str("<a class=\"edit\" href=\"")
+        esc(mut o, "${c.edit}${p.file}")
+        o.push_str("\">Edit this page</a>")
+    }
+    o.push_str("<nav class=\"pager\">")
+    if at > 0 { pager(mut o, s, order[at - 1], base, "prev", "Previous") }
+    if at + 1 < order.len() { pager(mut o, s, order[at + 1], base, "next", "Next") }
+    o.push_str("</nav></footer></article></main><aside class=\"toc\">")
+    if !p.toc.is_empty() {
+        o.push_str("<p class=\"toc-title\">On this page</p><ul>")
+        for t in p.toc {
+            o.push_str(if t.level == 3 { "<li class=\"d3\"><a href=\"#" } else { "<li><a href=\"#" })
+            esc(mut o, t.id)
+            o.push_str("\">")
+            esc(mut o, t.text)
+            o.push_str("</a></li>")
+        }
+        o.push_str("</ul>")
+    }
+    o.push_str("</aside></div>")
+    if dev { o.push_str(LIVE) }
+    o.push_str("</body></html>\n")
+    o.to_str() ?? ""
+}
+
+/// Reloads the page when `bloodline dev` rebuilds.
+priv const LIVE: str = r#"<script>(()=>{let r;setInterval(async()=>{try{const t=await(await fetch('/_bl/rev')).text();if(r&&t!=r)location.reload();r=t}catch(e){}},400)})()</script>"#
+
+priv fn pager(mut o: std.bytes.Bytes, s: Site, i: u64, base: str, cls: str, word: str) {
+    o.push_str("<a class=\"$cls\" href=\"")
+    esc(mut o, page_url(base, s.pages[i].slug))
+    o.push_str("\"><small>$word</small>")
+    esc(mut o, s.pages[i].title)
+    o.push_str("</a>")
+}

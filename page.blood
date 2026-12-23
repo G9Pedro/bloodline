@@ -1,0 +1,811 @@
+namespace bloodline
+
+// One Markdown page to HTML: frontmatter, `:::` blocks, GitHub alerts, heading ids, links,
+// tables and code. Pure: no file system, so it is fast to test and safe to run anywhere.
+
+/// One `key: value` line of frontmatter.
+pub struct Pair {
+    pub key: str
+    pub value: str
+}
+
+/// A page source split into its frontmatter and body.
+pub struct Front {
+    pub meta: Vec<Pair>
+    pub body: str
+    /// The 1-based source line the body starts on.
+    pub line: u64
+}
+
+/// A heading in the page's table of contents.
+pub struct Toc {
+    pub level: u64
+    pub id: str
+    pub text: str
+}
+
+/// A link or file reference found in a page, kept for `check`.
+pub struct Ref {
+    /// The target page slug, or the target file path when `asset` is true.
+    pub slug: str
+    pub anchor: str
+    pub line: u64
+    pub asset: bool
+}
+
+/// A search section: the text under one heading.
+pub struct Section {
+    pub id: str
+    pub title: str
+    pub text: str
+}
+
+/// A problem `check` reports.
+pub struct Issue {
+    pub file: str
+    pub line: u64
+    pub error: bool
+    pub msg: str
+}
+
+/// Render state for one page. `render_page` fills it.
+pub struct Render {
+    pub file: str
+    pub slug: str
+    pub dir: str
+    pub base: str
+    pub out: std.bytes.Bytes
+    pub title: str
+    pub toc: Vec<Toc>
+    pub refs: Vec<Ref>
+    pub sections: Vec<Section>
+    pub issues: Vec<Issue>
+    pub ids: Vec<str>
+    pub quotes: Vec<bool>
+    pub labels: Vec<str>
+    pub line: u64
+    pub skip: u64
+    pub heading: bool
+    pub image: u64
+    pub alt: std.bytes.Bytes
+    pub src: str
+    pub plain: std.bytes.Bytes
+    pub cur: std.bytes.Bytes
+    pub sec_id: str
+    pub sec_title: str
+    pub nl_at: u64
+    pub nl_line: u64
+}
+
+/// Splits `---` frontmatter off `src`. Values may be wrapped in quotes.
+pub fn split_front(src: str) -> Front {
+    if !src.starts_with("---\n") && !src.starts_with("---\r\n") {
+        return Front { meta: [], body: src.clone(), line: 1 }
+    }
+    let meta: Vec<Pair> = []
+    let at: u64 = src.find("\n") ?? src.len()
+    at += 1
+    let line: u64 = 2
+    while at < src.len() {
+        let end = src.find_from("\n", at) ?? src.len()
+        let row = src[at..end].trim()
+        let next = if end < src.len() { end + 1 } else { end }
+        if row == "---" {
+            return Front { meta, body: src[next..].clone(), line: line + 1 }
+        }
+        let colon = row.find(":") ?? row.len()
+        if colon < row.len() {
+            meta.push(Pair { key: row[..colon].trim(), value: unquote(row[colon + 1..].trim()) })
+        }
+        at = next
+        line += 1
+    }
+    Front { meta: [], body: src.clone(), line: 1 }
+}
+
+priv fn unquote(s: str) -> str {
+    if s.len() >= 2 && (s.starts_with("\"") && s.ends_with("\"") || s.starts_with("'") && s.ends_with("'")) {
+        return s[1..s.len() - 1].clone()
+    }
+    s.clone()
+}
+
+/// The value of `key` in `meta`, or "" when it is missing.
+pub fn meta_get(meta: [Pair], key: str) -> str {
+    for p in meta {
+        if p.key == key { return p.value.clone() }
+    }
+    ""
+}
+
+/// Appends `s` to `o` with `& < > "` escaped for HTML text and attributes.
+pub fn esc(mut o: std.bytes.Bytes, s: [u8]) {
+    let from: u64 = 0
+    for i in 0..s.len() {
+        let c = s[i]
+        if c == '&' || c == '<' || c == '>' || c == '"' {
+            o.push_bytes(s[from..i])
+            if c == '&' {
+                o.push_str("&amp;")
+            } else if c == '<' {
+                o.push_str("&lt;")
+            } else if c == '>' {
+                o.push_str("&gt;")
+            } else {
+                o.push_str("&quot;")
+            }
+            from = i + 1
+        }
+    }
+    o.push_bytes(s[from..])
+}
+
+/// A URL-safe id for heading text: lowercase words joined by `-`.
+pub fn slugify(s: [u8]) -> str {
+    let o = std.bytes.Bytes.new()
+    let dash = false
+    for c in s {
+        let keep: u8 = if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+        if keep >= 'a' && keep <= 'z' || keep >= '0' && keep <= '9' || keep >= 128 {
+            if dash && o.len() > 0 { o.push_byte('-') }
+            dash = false
+            o.push_byte(keep)
+        } else if c == ' ' || c == '-' || c == '_' || c == '.' || c == '/' {
+            dash = true
+        }
+    }
+    o.to_str() ?? ""
+}
+
+/// The URL of page `slug` under `base`.
+pub fn page_url(base: str, slug: str) -> str {
+    if slug.is_empty() { base.clone() } else { "$base$slug/" }
+}
+
+/// The page slug a docs-relative Markdown path names: `a/b.md` is `a/b`, `a/index.md` is `a`.
+pub fn slug_of(path: str) -> str {
+    let p: str = if path.ends_with(".md") { path[..path.len() - 3].clone() } else { path.clone() }
+    if p == "index" { return "" }
+    if p.ends_with("/index") { return p[..p.len() - 6].clone() }
+    p
+}
+
+/// A fresh render state for page `slug` from `file`, linked under `base`.
+pub fn Render.new(file: str, slug: str, base: str) -> Render {
+    let cut = last_slash(file)
+    Render {
+        file: file.clone(),
+        slug: slug.clone(),
+        dir: if cut > 0 { file[..cut].clone() } else { "" },
+        base: base.clone(),
+        out: std.bytes.Bytes.new(),
+        title: "",
+        toc: [],
+        refs: [],
+        sections: [],
+        issues: [],
+        ids: [],
+        quotes: [],
+        labels: [],
+        line: 1,
+        skip: 0,
+        heading: false,
+        image: 0,
+        alt: std.bytes.Bytes.new(),
+        src: "",
+        plain: std.bytes.Bytes.new(),
+        cur: std.bytes.Bytes.new(),
+        sec_id: "",
+        sec_title: "",
+        nl_at: 0,
+        nl_line: 0,
+    }
+}
+
+/// The index just past the last `/` in `s`, or 0.
+pub fn last_slash(s: str) -> u64 {
+    let i: u64 = s.len()
+    while i > 0 {
+        if s.byte(i - 1) == '/' { return i }
+        i -= 1
+    }
+    0
+}
+
+/// Renders a page body whose first line is source line `line`.
+pub fn render_page(mut r: Render, body: str, line: u64) {
+    render_md(mut r, body, line)
+    flush_section(mut r)
+}
+
+priv fn flush_section(mut r: Render) {
+    let text = squash(r.cur)
+    r.cur.clear()
+    if text.is_empty() && r.sec_id.is_empty() { return }
+    r.sections.push(Section { id: r.sec_id.clone(), title: r.sec_title.clone(), text })
+}
+
+/// `b` with runs of whitespace folded to one space and the ends trimmed.
+pub fn squash(b: [u8]) -> str {
+    let o = std.bytes.Bytes.with_capacity(b.len())
+    let gap = false
+    for c in b {
+        if c == ' ' || c == '\n' || c == '\t' || c == '\r' {
+            gap = o.len() > 0
+        } else {
+            if gap { o.push_byte(' ') }
+            gap = false
+            o.push_byte(c)
+        }
+    }
+    o.to_str() ?? ""
+}
+
+priv fn line_end(s: str, at: u64) -> u64 {
+    s.find_from("\n", at) ?? s.len()
+}
+
+/// The fence char and run length that open `line`, after up to three spaces, or 0.
+priv fn fence_run(line: str) -> (u8, u64) {
+    let i: u64 = 0
+    while i < 3 && i < line.len() && line.byte(i) == ' ' { i += 1 }
+    if i >= line.len() { return (0, 0) }
+    let ch = line.byte(i)
+    if ch != '`' && ch != '~' { return (0, 0) }
+    let n: u64 = 0
+    while i + n < line.len() && line.byte(i + n) == ch { n += 1 }
+    if n < 3 { (0, 0) } else { (ch, n) }
+}
+
+/// The name and argument of a `:::name arg` opener, or an empty name.
+priv fn opener(line: str) -> (str, str) {
+    if !line.starts_with(":::") { return ("", "") }
+    let rest = line[3..].trim()
+    let n: u64 = 0
+    while n < rest.len() && (rest.byte(n) >= 'a' && rest.byte(n) <= 'z' || rest.byte(n) == '-') { n += 1 }
+    if n == 0 { return ("", "") }
+    (rest[..n].clone(), rest[n..].trim())
+}
+
+priv fn is_closer(line: str) -> bool {
+    line.starts_with(":::") && line[3..].trim().is_empty()
+}
+
+priv fn count_lines(s: str, from: u64, to: u64) -> u64 {
+    let n: u64 = 0
+    for i in from..to {
+        if s.byte(i) == '\n' { n += 1 }
+    }
+    n
+}
+
+/// Renders Markdown with `:::` blocks. Fenced code is never read as a block marker.
+priv fn render_md(mut r: Render, src: str, first: u64) {
+    let at: u64 = 0
+    let chunk: u64 = 0
+    let chunk_line: u64 = first
+    let ln: u64 = first
+    let fence: u64 = 0
+    let fch: u8 = 0
+    while at < src.len() {
+        let end = line_end(src, at)
+        let next = if end < src.len() { end + 1 } else { end }
+        let line = src[at..end]
+        let (ch, run) = fence_run(line)
+        if fence > 0 {
+            if ch == fch && run >= fence { fence = 0 }
+        } else if run > 0 {
+            fence = run
+            fch = ch
+        } else {
+            let (name, arg) = opener(line)
+            if !name.is_empty() {
+                render_chunk(mut r, src[chunk..at].clone(), chunk_line)
+                let (stop, after) = find_close(src, next)
+                if stop == src.len() && after == src.len() && !ends_closed(src, next) {
+                    r.issues.push(Issue { file: r.file.clone(), line: ln, error: true, msg: "`:::$name` is never closed" })
+                }
+                directive(mut r, name, arg, src[next..stop].clone(), ln + 1)
+                ln += count_lines(src, at, after)
+                at = after
+                chunk = after
+                chunk_line = ln
+                continue
+            }
+        }
+        at = next
+        ln += 1
+    }
+    if chunk < src.len() { render_chunk(mut r, src[chunk..].clone(), chunk_line) }
+}
+
+priv fn ends_closed(src: str, from: u64) -> bool {
+    let (stop, _) = find_close(src, from)
+    stop < src.len()
+}
+
+/// Where the `:::` closing the block whose body starts at `from` begins, and the byte after it.
+priv fn find_close(src: str, from: u64) -> (u64, u64) {
+    let at = from
+    let depth: u64 = 1
+    let fence: u64 = 0
+    let fch: u8 = 0
+    while at < src.len() {
+        let end = line_end(src, at)
+        let next = if end < src.len() { end + 1 } else { end }
+        let line = src[at..end]
+        let (ch, run) = fence_run(line)
+        if fence > 0 {
+            if ch == fch && run >= fence { fence = 0 }
+        } else if run > 0 {
+            fence = run
+            fch = ch
+        } else if is_closer(line) {
+            depth -= 1
+            if depth == 0 { return (at, next) }
+        } else {
+            let (name, _) = opener(line)
+            if !name.is_empty() { depth += 1 }
+        }
+        at = next
+    }
+    (src.len(), src.len())
+}
+
+/// The `:::` blocks bloodline knows.
+pub const DIRECTIVES: [str; 7] = ["tabs", "compare", "details", "steps", "files", "cards", "filter"]
+
+priv fn directive(mut r: Render, name: str, arg: str, inner: str, line: u64) {
+    if name == "tabs" || name == "compare" {
+        let saved_labels = std.mem.replace(mut r.labels, [])
+        let saved = std.mem.replace(mut r.out, std.bytes.Bytes.new())
+        render_md(mut r, inner, line)
+        let body = std.mem.replace(mut r.out, move saved)
+        let labels = std.mem.replace(mut r.labels, move saved_labels)
+        if name == "tabs" {
+            r.out.push_str("<div class=\"tabs\"><div class=\"tablist\" role=\"tablist\">")
+            for i in 0..labels.len() {
+                r.out.push_str(if i == 0 { "<button role=\"tab\" aria-selected=\"true\">" } else { "<button role=\"tab\" aria-selected=\"false\">" })
+                esc(mut r.out, labels[i])
+                r.out.push_str("</button>")
+            }
+            r.out.push_str("</div>")
+        } else {
+            r.out.push_str("<div class=\"compare\">")
+        }
+        r.out.push_bytes(body)
+        r.out.push_str("</div>\n")
+        return
+    }
+    if name == "details" {
+        r.out.push_str("<details class=\"details\"><summary>")
+        esc(mut r.out, if arg.is_empty() { "Details" } else { arg })
+        r.out.push_str("</summary><div>\n")
+        render_md(mut r, inner, line)
+        r.out.push_str("</div></details>\n")
+        return
+    }
+    if name == "filter" {
+        r.out.push_str("<div class=\"filter\"><input type=\"search\" class=\"filter-input\" aria-label=\"Filter\" placeholder=\"")
+        esc(mut r.out, if arg.is_empty() { "Filter" } else { arg })
+        r.out.push_str("\">\n")
+        render_md(mut r, inner, line)
+        r.out.push_str("</div>\n")
+        return
+    }
+    if !known_block(name) {
+        r.issues.push(Issue { file: r.file.clone(), line: line - 1, error: true, msg: "unknown block `:::$name`" })
+    }
+    r.out.push_str("<div class=\"$name\">\n")
+    render_md(mut r, inner, line)
+    r.out.push_str("</div>\n")
+}
+
+/// The source line of byte `off` in the chunk whose first line is `first`.
+priv fn line_at(mut r: Render, chunk: str, off: u64, first: u64) -> u64 {
+    if off < r.nl_at {
+        r.nl_at = 0
+        r.nl_line = 0
+    }
+    let stop = if off > chunk.len() { chunk.len() } else { off }
+    r.nl_line += count_lines(chunk, r.nl_at, stop)
+    r.nl_at = stop
+    first + r.nl_line
+}
+
+priv fn render_chunk(mut r: Render, chunk: str, first: u64) {
+    if chunk.trim().is_empty() { return }
+    r.nl_at = 0
+    r.nl_line = 0
+    md.parse_events(chunk, .Gfm) { batch, inl =>
+        render_batch(mut r, batch, mut inl, chunk, first)
+    }
+}
+
+priv fn render_batch(mut r: Render, b: md.Batch, mut inl: md.Inlines, chunk: str, first: u64) {
+    let s = b.text
+    for i in 0..b.events.len() {
+        match b.events[i] {
+            .Quote { count } => {
+                for k in 0..count {
+                    if k + 1 == count && open_alert(mut r, b.events, s, i + 1) {
+                        r.quotes.push(true)
+                    } else {
+                        r.out.push_str("<blockquote>\n")
+                        r.quotes.push(false)
+                    }
+                }
+            }
+            .EndQuote { count } => {
+                for _ in 0..count {
+                    let alert = r.quotes.pop() ?? false
+                    r.out.push_str(if alert { "</div>\n" } else { "</blockquote>\n" })
+                }
+            }
+            .Item { kind, position, task } => {
+                if position is .First { .. } {
+                    match kind {
+                        .Bullet => r.out.push_str("<ul>\n"),
+                        .Ordered { start } => {
+                            if start == 1 { r.out.push_str("<ol>\n") } else { r.out.push_str("<ol start=\"${start}\">\n") }
+                        }
+                    }
+                }
+                let next = i + 1
+                if next < b.events.len() && !(b.events[next] is .EndItem | .EndList { .. }) && !md.is_tight_para(b.events, next) {
+                    r.out.push_str("<li>\n")
+                } else {
+                    r.out.push_str("<li>")
+                }
+                if task is .Checked { r.out.push_str("<input type=\"checkbox\" disabled checked> ") }
+                if task is .Unchecked { r.out.push_str("<input type=\"checkbox\" disabled> ") }
+            }
+            .EndList { kind, count } => {
+                for _ in 0..count {
+                    r.out.push_str(if kind is .Bullet { "</li>\n</ul>\n" } else { "</li>\n</ol>\n" })
+                }
+            }
+            .EndItem => r.out.push_str("</li>\n"),
+            .Heading { level, text } => {
+                r.line = line_at(mut r, chunk, b.source_span(text).start, first)
+                heading(mut r, mut inl, level, s[text.start..text.end])
+            }
+            .Rule => r.out.push_str("<hr>\n"),
+            .Code { info, text } => {
+                r.line = line_at(mut r, chunk, b.source_span(text).start, first)
+                code_block(mut r, s[info.start..info.end], s[text.start..text.end])
+            }
+            .Raw { text } => r.out.push_bytes(s[text.start..text.end]),
+            .Table { text, layout } => {
+                r.line = line_at(mut r, chunk, b.source_span(text).start, first)
+                table(mut r, mut inl, s[text.start..text.end], b.columns[layout.start..layout.end], layout.body)
+            }
+            .Para { text, .. } => {
+                r.line = line_at(mut r, chunk, b.source_span(text).start, first)
+                let st = text.start + r.skip
+                r.skip = 0
+                if st < text.end {
+                    let tight = md.is_tight_para(b.events, i)
+                    if !tight { r.out.push_str("<p>") }
+                    inl.parse(s[st..text.end]) { ev => inline(mut r, ev) }
+                    r.cur.push_byte('\n')
+                    if !tight {
+                        r.out.push_str("</p>\n")
+                    } else if i + 1 < b.events.len() && !(b.events[i + 1] is .EndItem | .EndList { .. }) {
+                        r.out.push_byte('\n')
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// GitHub alert kinds: the marker, the CSS class and the default title.
+pub const ALERTS: [(str, str, str); 5] = [
+    ("NOTE", "note", "Note"),
+    ("TIP", "tip", "Tip"),
+    ("IMPORTANT", "important", "Important"),
+    ("WARNING", "warning", "Warning"),
+    ("CAUTION", "caution", "Caution"),
+]
+
+/// Opens a callout when the paragraph at `at` starts with `[!KIND]`, and skips that line.
+priv fn open_alert(mut r: Render, events: [md.Block], s: [u8], at: u64) -> bool {
+    if at >= events.len() { return false }
+    let .Para { text, .. } = events[at] else { return false }
+    let p = s[text.start..text.end]
+    if p.len() < 4 || p[0] != '[' || p[1] != '!' { return false }
+    let close = std.bytes.find_byte(p, 2, p.len(), ']')
+    if close >= p.len() { return false }
+    let word = std.text.from_utf8_slice(p[2..close]) ?? ""
+    for a in ALERTS {
+        if a.0 == word {
+            let eol = std.bytes.find_byte(p, close, p.len(), '\n')
+            let own = std.text.from_utf8_slice(p[close + 1..eol]) ?? ""
+            let title = own.trim()
+            r.out.push_str("<div class=\"callout ${a.1}\"><p class=\"callout-title\">")
+            esc(mut r.out, if title.is_empty() { a.2 } else { title })
+            r.out.push_str("</p>\n")
+            r.skip = if eol < p.len() { eol + 1 } else { p.len() }
+            return true
+        }
+    }
+    false
+}
+
+priv fn heading(mut r: Render, mut inl: md.Inlines, level: u64, raw: [u8]) {
+    let text: [u8] = raw
+    let id = ""
+    let n = raw.len()
+    if n > 3 && raw[n - 1] == '}' {
+        let open = std.bytes.find_byte(raw, 0, n, '{')
+        if open + 2 < n && raw[open + 1] == '#' {
+            id = std.text.from_utf8_slice(raw[open + 2..n - 1]) ?? ""
+            let cut = open
+            while cut > 0 && raw[cut - 1] == ' ' { cut -= 1 }
+            text = raw[..cut]
+        }
+    }
+    let saved = std.mem.replace(mut r.out, std.bytes.Bytes.new())
+    r.plain.clear()
+    r.heading = true
+    inl.parse(text) { ev => inline(mut r, ev) }
+    r.heading = false
+    let html = std.mem.replace(mut r.out, move saved)
+    let plain = squash(r.plain)
+    if level == 1 && r.title.is_empty() && r.out.is_empty() && r.toc.is_empty() {
+        r.title = plain
+        return
+    }
+    if id.is_empty() { id = slugify(plain) }
+    if id.is_empty() { id = "section" }
+    if r.ids.contains(id) {
+        let k: u64 = 1
+        while r.ids.contains("$id-$k") { k += 1 }
+        id = "$id-$k"
+    }
+    r.ids.push(id.clone())
+    if level == 2 || level == 3 {
+        flush_section(mut r)
+        r.sec_id = id.clone()
+        r.sec_title = plain.clone()
+        r.toc.push(Toc { level, id: id.clone(), text: plain })
+    }
+    r.out.push_str("<h${level} id=\"$id\"><a class=\"anchor\" href=\"#$id\">")
+    r.out.push_bytes(html)
+    r.out.push_str("</a></h${level}>\n")
+}
+
+priv fn table(mut r: Render, mut inl: md.Inlines, tbl: [u8], cols: [md.TableColumn], body: u64) {
+    r.out.push_str("<div class=\"table\"><table>\n<thead><tr>")
+    for c in cols {
+        cell_open(mut r, "th", c.align)
+        inl.parse_cell(c.cell.slice(tbl)) { ev => inline(mut r, ev) }
+        r.out.push_str("</th>")
+        r.cur.push_byte(' ')
+    }
+    r.out.push_str("</tr></thead>\n<tbody>\n")
+    let spans: Vec<md.Span> = []
+    let at = body
+    while at < tbl.len() {
+        let end = std.bytes.find_byte(tbl, at, tbl.len(), '\n')
+        let row = tbl[at..end]
+        spans.clear()
+        md.split_table_row(row, mut spans)
+        r.out.push_str("<tr>")
+        for k in 0..cols.len() {
+            cell_open(mut r, "td", cols[k].align)
+            if k < spans.len() {
+                inl.parse_cell(spans[k].slice(row)) { ev => inline(mut r, ev) }
+            }
+            r.out.push_str("</td>")
+            r.cur.push_byte(' ')
+        }
+        r.out.push_str("</tr>\n")
+        r.cur.push_byte('\n')
+        at = end + 1
+    }
+    r.out.push_str("</tbody></table></div>\n")
+}
+
+priv fn cell_open(mut r: Render, tag: str, align: md.Align) {
+    match align {
+        .None => r.out.push_str("<$tag>"),
+        .Left => r.out.push_str("<$tag style=\"text-align:left\">"),
+        .Right => r.out.push_str("<$tag style=\"text-align:right\">"),
+        .Center => r.out.push_str("<$tag style=\"text-align:center\">"),
+    }
+}
+
+priv fn code_block(mut r: Render, info: [u8], text: [u8]) {
+    let f = parse_info(std.text.from_utf8_slice(info) ?? "")
+    let code = std.text.from_utf8_slice(text) ?? ""
+    let body: view str = if code.ends_with("\n") { code[..code.len() - 1] } else { code[..] }
+    let label = if !f.label.is_empty() { f.label.clone() } else if !f.title.is_empty() { f.title.clone() } else { f.lang.clone() }
+    r.labels.push(label)
+    r.out.push_str("<figure class=\"code\"")
+    if !f.lang.is_empty() {
+        r.out.push_str(" data-lang=\"")
+        esc(mut r.out, f.lang)
+        r.out.push_str("\"")
+    }
+    r.out.push_str(">")
+    if !f.title.is_empty() || !f.label.is_empty() {
+        r.out.push_str(if f.title.is_empty() { "<figcaption class=\"bare\">" } else { "<figcaption>" })
+        if !f.label.is_empty() && !f.title.is_empty() {
+            r.out.push_str("<span class=\"label\">")
+            esc(mut r.out, f.label)
+            r.out.push_str("</span>")
+        }
+        esc(mut r.out, if f.title.is_empty() { f.label } else { f.title })
+        r.out.push_str("</figcaption>")
+    }
+    r.out.push_str("<pre><code>")
+    highlight(mut r.out, f.lang, body, f.lines)
+    r.out.push_str("</code></pre></figure>\n")
+}
+
+priv fn sink(mut r: Render, t: [u8]) {
+    if r.heading { r.plain.push_bytes(t) } else { r.cur.push_bytes(t) }
+}
+
+priv fn inline(mut r: Render, ev: md.Inline) {
+    match ev {
+        .Text { text } => {
+            if r.image > 0 {
+                r.alt.push_bytes(text)
+            } else {
+                esc(mut r.out, text)
+                sink(mut r, text)
+            }
+        }
+        .Code { text } => {
+            if r.image > 0 {
+                r.alt.push_bytes(text)
+            } else {
+                r.out.push_str("<code>")
+                esc(mut r.out, text)
+                r.out.push_str("</code>")
+                sink(mut r, text)
+            }
+        }
+        .Html { text } => if r.image == 0 { r.out.push_bytes(text) },
+        .Autolink { kind, text, .. } => {
+            if r.image > 0 {
+                r.alt.push_bytes(text)
+            } else {
+                let pre = match kind {
+                    .Email => "mailto:",
+                    .Www => "http://",
+                    _ => "",
+                }
+                r.out.push_str("<a href=\"$pre")
+                esc(mut r.out, text)
+                r.out.push_str("\">")
+                esc(mut r.out, text)
+                r.out.push_str("</a>")
+                sink(mut r, text)
+            }
+        }
+        .Open { tag } => if r.image == 0 { r.out.push_str(tag_open(tag)) },
+        .Close { tag } => if r.image == 0 { r.out.push_str(tag_close(tag)) },
+        .Link { dest, .. } => {
+            if r.image == 0 && !r.heading {
+                let href = link_href(mut r, dest)
+                r.out.push_str("<a href=\"")
+                esc(mut r.out, href)
+                r.out.push_str("\">")
+            }
+        }
+        .EndLink => if r.image == 0 && !r.heading { r.out.push_str("</a>") },
+        .Image { dest, .. } => {
+            r.image += 1
+            if r.image == 1 {
+                r.alt.clear()
+                r.src = asset_href(mut r, dest)
+            }
+        }
+        .EndImage => {
+            r.image -= 1
+            if r.image == 0 { media(mut r) }
+        }
+        .Break { kind } => {
+            if r.image > 0 {
+                r.alt.push_byte(' ')
+            } else if kind is .Hard {
+                r.out.push_str("<br>\n")
+            } else {
+                r.out.push_byte('\n')
+                sink(mut r, b" ")
+            }
+        }
+    }
+}
+
+priv fn tag_open(tag: md.Tag) -> str {
+    match tag {
+        .Em => "<em>",
+        .Strong => "<strong>",
+        .Del => "<del>",
+    }
+}
+
+priv fn tag_close(tag: md.Tag) -> str {
+    match tag {
+        .Em => "</em>",
+        .Strong => "</strong>",
+        .Del => "</del>",
+    }
+}
+
+/// Video files become `<video>`; everything else is a lazy `<img>`.
+priv fn media(mut r: Render) {
+    let src = r.src.clone()
+    if src.ends_with(".mp4") || src.ends_with(".webm") || src.ends_with(".mov") {
+        r.out.push_str("<video src=\"")
+        esc(mut r.out, src)
+        r.out.push_str("\" controls muted loop playsinline preload=\"metadata\" aria-label=\"")
+        esc(mut r.out, r.alt)
+        r.out.push_str("\"></video>")
+        return
+    }
+    r.out.push_str("<img src=\"")
+    esc(mut r.out, src)
+    r.out.push_str("\" alt=\"")
+    esc(mut r.out, r.alt)
+    r.out.push_str("\" loading=\"lazy\" decoding=\"async\">")
+}
+
+/// True for `https:`, `mailto:` and other links with a scheme.
+priv fn has_scheme(d: str) -> bool {
+    let colon = d.find(":") ?? d.len()
+    let slash = d.find("/") ?? d.len()
+    colon < d.len() && colon < slash
+}
+
+/// The href for Markdown link `dest`. Links to `.md` files become page URLs and are kept
+/// for `check`, as are links to other files next to the docs.
+priv fn link_href(mut r: Render, dest: [u8]) -> str {
+    let d = std.text.from_utf8_slice(dest) ?? ""
+    if d.is_empty() || has_scheme(d) { return d }
+    let hash = d.find("#") ?? d.len()
+    let path = d[..hash].clone()
+    let anchor: str = if hash < d.len() { d[hash + 1..].clone() } else { "" }
+    if path.is_empty() {
+        r.refs.push(Ref { slug: r.slug.clone(), anchor, line: r.line, asset: false })
+        return d
+    }
+    if path.starts_with("/") {
+        if path.starts_with(r.base) && !path.contains(".") {
+            let rest = path[r.base.len()..].clone()
+            let slug = if rest.ends_with("/") { rest[..rest.len() - 1].clone() } else { rest }
+            r.refs.push(Ref { slug, anchor, line: r.line, asset: false })
+        }
+        return d
+    }
+    let full = std.path.normalize("${r.dir}$path")
+    if path.ends_with(".md") {
+        let slug = slug_of(full)
+        let url = page_url(r.base, slug)
+        r.refs.push(Ref { slug, anchor: anchor.clone(), line: r.line, asset: false })
+        return if anchor.is_empty() { url } else { "$url#$anchor" }
+    }
+    r.refs.push(Ref { slug: full.clone(), anchor: "", line: r.line, asset: true })
+    "${r.base}$full"
+}
+
+/// The src for an image or video next to the docs, or the URL unchanged.
+priv fn asset_href(mut r: Render, dest: [u8]) -> str {
+    let d = std.text.from_utf8_slice(dest) ?? ""
+    if d.is_empty() || has_scheme(d) || d.starts_with("/") { return d }
+    let full = std.path.normalize("${r.dir}$d")
+    r.refs.push(Ref { slug: full.clone(), anchor: "", line: r.line, asset: true })
+    "${r.base}$full"
+}
+
+priv fn known_block(name: str) -> bool {
+    for d in DIRECTIVES {
+        if d == name { return true }
+    }
+    false
+}
