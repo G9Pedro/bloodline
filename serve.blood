@@ -148,14 +148,32 @@ priv fn step(mut pending: Vec<Conn>, live: Live) -> bool needs { std.sys.Host } 
             continue
         }
         any = true
+        if head_end == 0 && got != 0 && got != std.u64.MAX && now - pending[i].since < IDLE_NS && pending[i].buf.len() < 65536 {
+            pending[i].raw = std.os.into_raw(move fd)
+            i += 1
+            continue
+        }
         if head_end > 0 {
             std.sys.Net.set_nonblocking(fd, false) ?? ()
             respond(fd, pending[i].buf.view_of()[..head_end], live)
+            if keeps_alive(pending[i].buf.view_of()[..head_end]) && (try std.sys.Net.set_nonblocking(fd, true)).is_ok() {
+                pending[i].buf.clear()
+                pending[i].since = now
+                pending[i].raw = std.os.into_raw(move fd)
+                i += 1
+                continue
+            }
         }
         std.sys.Net.close_quiet(move fd)
         if (try pending.swap_remove(i)).is_err() { break }
     }
     any
+}
+
+/// True unless the request asked for the connection to close.
+priv fn keeps_alive(head: [u8]) -> bool {
+    let h = std.text.ascii_lower_str(std.text.from_utf8_slice(head) ?? "")
+    !h.contains("connection: close") && !h.contains(" http/1.0\r\n")
 }
 
 /// The length of the request head through its blank line, or 0 if it has not all arrived.
@@ -190,7 +208,9 @@ priv fn respond(fd: std.os.Fd, head: [u8], live: Live) needs { std.sys.Host } {
     let rest: str = if path.len() >= base.len() { path[base.len()..].clone() } else { "" }
     let key: str = if rest.is_empty() || rest.ends_with("/") { "${rest}index.html" } else { rest.clone() }
     if live.files.lookup(key) is .Some(text) {
-        send(fd, "200 OK", content_type(key), std.bytes.of_str(text), head_only)
+        // Hashed names never change, so the browser may keep them.
+        let status: str = if key.starts_with("_bl/") { "200 OK\r\nCache-Control: max-age=31536000, immutable" } else { "200 OK\r\nCache-Control: no-store" }
+        send(fd, status, content_type(key), std.bytes.of_str(text), head_only)
         return
     }
     if live.assets.contains(key) {
@@ -206,11 +226,11 @@ priv fn respond(fd: std.os.Fd, head: [u8], live: Live) needs { std.sys.Host } {
 }
 
 priv fn redirect(fd: std.os.Fd, to: str) needs { std.sys.Net } {
-    std.sys.Net.send(fd, std.bytes.of_str("HTTP/1.1 302 Found\r\nLocation: $to\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")) ?? ()
+    std.sys.Net.send(fd, std.bytes.of_str("HTTP/1.1 302 Found\r\nLocation: $to\r\nContent-Length: 0\r\n\r\n")) ?? ()
 }
 
 priv fn send(fd: std.os.Fd, status: str, kind: str, body: Vec<u8>, head_only: bool) needs { std.sys.Net } {
-    let head = "HTTP/1.1 $status\r\nContent-Type: $kind\r\nContent-Length: ${body.len()}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+    let head = "HTTP/1.1 $status\r\nContent-Type: $kind\r\nContent-Length: ${body.len()}\r\n\r\n"
     std.sys.Net.send(fd, std.bytes.of_str(head)) ?? ()
     if !head_only { std.sys.Net.send(fd, body) ?? () }
 }

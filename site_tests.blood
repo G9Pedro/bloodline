@@ -74,10 +74,10 @@ test "sidebar html marks the current page and opens its folder" {
     nav_html(mut o, nav, c.base, "start/windows")
     let h = o.to_str()?
     assert h.contains("<details open><summary><a href=\"/docs/start/install/\">Install</a></summary><ul><li><a href=\"/docs/start/windows/\" aria-current=\"page\">Windows</a></li>")
-    assert h.contains("<p class=\"group\">Start</p>")
+    assert h.contains("<details class=\"sec\" open><summary>Start</summary><ul>")
     assert h.contains("<a href=\"https://example.com/api\">API</a>")
     assert h.starts_with("<ul><li><a href=\"/docs/\">Welcome</a></li></ul>")
-    assert h.ends_with("</ul>")
+    assert h.ends_with("</ul></details>")
 }
 
 test "hash names are stable hex" {
@@ -146,7 +146,7 @@ test "outputs: pages, twins, llms.txt and search" {
     assert home.contains("<title>Welcome · Marrow</title>")
     assert home.contains("<link rel=\"canonical\" href=\"https://marrowmc.com/docs/\">")
     assert home.contains("<img src=\"/docs/logo.png\"")
-    assert home.contains("<a class=\"next\" href=\"/docs/start/install/\"><small>Next</small>Install</a>")
+    assert home.contains("<a class=\"next\" href=\"/docs/start/install/\"><b>Install</b><small>Next page</small></a>")
     assert !home.contains("/_bl/rev")
     let page = files.get("start/install/index.html")?
     assert page.contains("<p class=\"eyebrow\">Start</p>")
