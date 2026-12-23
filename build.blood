@@ -144,7 +144,8 @@ pub fn write_site(s: Site, out: str) -> u64 needs { std.sys.Fs } fails { std.sys
     for path in files.keys_view() {
         let dest = std.path.join(out, path)
         make_parent(dest)?
-        std.sys.write_text(dest, files.get(path) ?? "")?
+        // A plain write: a build folder is rebuilt, not recovered, so it needs no fsync.
+        std.sys.Fs.write(dest, std.bytes.of_str(files.get(path) ?? ""))?
         n += 1
     }
     for a in s.assets {
