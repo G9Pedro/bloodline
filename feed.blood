@@ -5,7 +5,9 @@ namespace bloodline
 /// Where page `p` serves its feed, under the docs folder, if it has one. Feed ids must be
 /// absolute, so a site without `url` has no feeds.
 pub fn feed_path(s: Site, p: Page) -> Option<str> {
-    if p.doc.entries.is_empty() || s.cfg.url.is_empty() { .None } else { .Some("${p.slug}/feed.xml") }
+    if p.doc.entries.is_empty() || s.cfg.url.is_empty() { return .None }
+    let dir = page_url("", p.slug)
+    .Some("${dir}feed.xml")
 }
 
 /// The feed: one Atom entry per changelog entry, with its HTML.

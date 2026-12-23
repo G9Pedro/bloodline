@@ -18,7 +18,7 @@ const icon = (name, path) => `<svg class="ic ${name}" viewBox="0 0 24 24"><path 
 const html = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
 // Contents: one thread runs through the headings, bending where they nest. The part in view
-// is lit with tapered ends; the part above it stays faintly warm.
+// is lit, the part above it stays faintly warm, and a bead marks the reading position.
 let links = [], heads = [], spans = [], paths = {}, frame;
 function thread() {
 const list = $('.toc ul');
@@ -28,7 +28,7 @@ const probe = d.createElementNS('http://www.w3.org/2000/svg', 'path');
 const length = () => { probe.setAttribute('d', line); return probe.getTotalLength() };
 let line = '', x, y;
 for (const a of links) {
-const left = a.parentNode.className ? 12.5 : .5, top = a.offsetTop + 7, end = a.offsetTop + a.offsetHeight - 7, mid = (y + top) / 2;
+const left = a.parentNode.className ? 12.5 : .5, top = a.offsetTop + 10, end = a.offsetTop + a.offsetHeight - 10, mid = (y + top) / 2;
 line += !line ? `M${left} ${top}` : left == x ? `V${top}` : `C${x} ${mid} ${left} ${mid} ${left} ${top}`;
 const from = length();
 line += `V${end}`;
@@ -36,7 +36,7 @@ spans.push([from, length()]);
 x = left; y = end;
 }
 $('svg', list)?.remove();
-list.insertAdjacentHTML('beforeend', '<svg aria-hidden="true">' + ['thread', 'read', 'tail', 'core'].map(c => `<path class="${c}" d="${line}"/>`).join('') + '</svg>');
+list.insertAdjacentHTML('beforeend', '<svg aria-hidden="true">' + ['thread', 'read', 'lit', 'bead'].map(c => `<path class="${c}" d="${line}"/>`).join('') + '</svg>');
 paths = Object.fromEntries($$('path', list).map(p => [p.getAttribute('class'), p]));
 }
 function light(path, from, to) {
@@ -51,13 +51,16 @@ let first = -1, last = -1;
 tops.forEach((top, i) => { if (top < innerHeight - 40 && (tops[i + 1] ?? end) > 72) { if (first < 0) first = i; last = i } });
 links.forEach((a, i) => a.classList.toggle('on', first >= 0 && i >= first && i <= last));
 if (!spans.length) return;
-const none = first < 0, past = none && tops[0] < 0;
-for (const c of ['tail', 'core']) paths[c].classList.toggle('off', none);
-if (none) return light(paths.read, 0, past ? spans.at(-1)[1] : 0);
-const from = spans[first][0], to = spans[last][1];
+// The reading line slides from the top of the window to the bottom as the page scrolls.
+const eye = innerHeight * Math.min(1, scrollY / Math.max(1, root.scrollHeight - innerHeight));
+const at = tops.findLastIndex(top => top <= eye), next = tops[at + 1] ?? end;
+const start = at < 0 ? 0 : spans[at][0], stop = spans[at + 1]?.[0] ?? spans.at(-1)[1];
+const bead = at < 0 ? 0 : start + (stop - start) * Math.min(1, (eye - tops[at]) / (next - tops[at]));
+const from = first < 0 ? bead : spans[first][0], to = first < 0 ? bead : spans[last][1];
 light(paths.read, 0, from);
-light(paths.tail, from, to);
-light(paths.core, from + 4, to - 4);
+light(paths.lit, from, to);
+const drop = Math.max(0, bead - .1);
+light(paths.bead, drop, drop + .1);
 }
 addEventListener('scroll', () => { frame ??= requestAnimationFrame(() => { frame = null; spy() }) }, { passive: true });
 addEventListener('resize', () => { thread(); spy() });

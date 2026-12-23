@@ -94,14 +94,14 @@ h1{margin:0;font-size:32px;font-weight:600;line-height:1.2;letter-spacing:-.025e
 td>code,th>code{overflow-wrap:normal}
 
 // Tables and code
-.table{margin:24px 0;overflow-x:auto}
+.table{margin:24px 0;overflow-x:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
 table{width:100%;border-collapse:collapse;font-size:14px;line-height:22px}
 th,td{padding:10px 20px 10px 0;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
 th{color:var(--fg3);font-size:13px;font-weight:500}
 figure.code{position:relative;margin:20px 0;overflow:hidden;border:1px solid var(--line);border-radius:8px;background:var(--card)}
-figcaption{display:flex;align-items:center;gap:12px;height:36px;padding:0 44px 0 16px;overflow:hidden;border-bottom:1px solid var(--line);color:var(--fg2);font:12.5px var(--mono);white-space:nowrap}
-.label{order:1;margin-left:auto;color:var(--fg3);font:12.5px var(--font)}
-.bare .label{margin-left:0;color:var(--fg2)}
+figcaption{display:flex;align-items:center;gap:10px;height:36px;padding:0 44px 0 16px;overflow:hidden;border-bottom:1px solid var(--line);color:var(--fg2);font:12.5px var(--mono);white-space:nowrap}
+.label{color:var(--fg3);font:12.5px var(--font)}
+.bare .label{color:var(--fg2)}
 pre{max-height:620px;margin:0;padding:14px 16px;overflow:auto;color:var(--fg);font:13px/21px var(--mono);tab-size:4;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
 pre code{font:inherit}
 .hl{display:block;margin:0 -16px;padding:0 16px;background:color-mix(in srgb,var(--fg) 6%,transparent);box-shadow:inset 1.5px 0 var(--accent)}
@@ -116,8 +116,8 @@ figure.code:hover .copy,figure.code .copy:focus-visible,figure.code .copy.ok{opa
 
 // Blocks
 .callout{--c:var(--fg2);margin:24px 0;padding:14px 18px;border:1px solid var(--line);border-radius:8px;color:var(--fg2);font-size:14.5px;line-height:23px}
-.callout>*{margin:4px 0 0}
-.callout .callout-title{margin:0;color:var(--c);font-size:13px;font-weight:500}
+.prose .callout>*{margin:4px 0 0}
+.prose .callout>.callout-title{margin:0;color:var(--c);font-size:13px;font-weight:500}
 .tip{--c:var(--tip)}.warning{--c:var(--warn)}.caution{--c:var(--bad)}
 .tabs{margin:20px 0}
 .tablist{display:none}
@@ -133,13 +133,14 @@ figure.code:hover .copy,figure.code .copy:focus-visible,figure.code .copy.ok{opa
 @media(min-width:1360px){.compare{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
 .details{margin:20px 0;border-block:1px solid var(--line)}
 .details+.details{margin-top:-21px}
-.details>summary{display:flex;align-items:center;justify-content:space-between;padding:12px 0;color:var(--fg);list-style:none;cursor:pointer}
-.details>summary::-webkit-details-marker{display:none}
-.details>summary::after{content:"";width:6px;height:6px;margin-right:6px;border:solid var(--fg3);border-width:0 1px 1px 0;transform:rotate(-45deg);transition:transform .2s var(--ease)}
-.details[open]>summary::after{transform:rotate(45deg)}
+.details>summary,.toc-mini summary{display:flex;align-items:center;justify-content:space-between;padding:12px 0;color:var(--fg);list-style:none;cursor:pointer}
+.details>summary::-webkit-details-marker,.toc-mini summary::-webkit-details-marker{display:none}
+.details>summary::after,.toc-mini summary::after{content:"";width:6px;height:6px;margin-right:6px;border:solid var(--fg3);border-width:0 1px 1px 0;transform:rotate(-45deg);transition:transform .2s var(--ease)}
+.details[open]>summary::after,.toc-mini[open] summary::after{transform:rotate(45deg)}
 .prose .steps>ol{padding:0;list-style:none;counter-reset:step}
 .prose .steps>ol>li{position:relative;margin:0;padding:0 0 28px 40px;counter-increment:step}
 .steps>ol>li>:first-child{margin-top:0}
+.prose .steps>ol>li>:last-child{margin-bottom:0}
 .steps>ol>li::before{content:counter(step);position:absolute;top:0;left:0;color:var(--fg3);font:13px/26px var(--mono)}
 .steps>ol>li:not(:last-child)::after{content:"";position:absolute;top:30px;bottom:4px;left:3.5px;width:1px;background:var(--line)}
 .files{margin:20px 0;padding:12px 18px;border:1px solid var(--line);border-radius:8px;background:var(--card);font:13px/24px var(--mono)}
@@ -172,10 +173,14 @@ figure.code:hover .copy,figure.code .copy:focus-visible,figure.code .copy.ok{opa
 .entry>div{position:relative;min-width:0;padding:0 0 56px 32px;border-left:1px solid var(--line)}
 .entry:last-child>div{padding-bottom:0}
 .entry>div>h2{margin:0 0 12px}
+.entry>div>h3{margin:26px 0 8px;color:var(--fg3);font-size:13px;font-weight:500;letter-spacing:0;line-height:20px}
+.prose.log a[href*="/commit/"]{font:12px var(--mono)}
+.prose.log a[href*="/commit/"]:not(:hover){color:var(--fg3);text-decoration-color:transparent}
 .entry:first-of-type>div::before{content:"";position:absolute;top:12px;left:-3.5px;width:6px;height:6px;border-radius:50%;background:var(--accent);outline:5px solid var(--bg)}
 
-// Contents. `script.blood` draws one thread through the headings and lights the part in view.
-.toc{position:sticky;top:0;align-self:start;max-height:100vh;padding:68px 24px 32px 0;overflow-y:auto;scrollbar-width:none;font-size:13px}
+// Contents. `script.blood` draws one thread through the headings, lights the part in view and
+// moves a bead along it with the scroll.
+.toc{position:sticky;top:0;align-self:start;max-height:100vh;margin-left:-4px;padding:68px 24px 32px 4px;overflow-y:auto;scrollbar-width:none;font-size:13px}
 .toc p{margin:0 0 12px;color:var(--fg3)}
 .toc ul,.toc-mini ul{position:relative;margin:0;padding:0;list-style:none}
 .toc a{display:block;padding:5px 0 5px 20px;color:var(--fg3);line-height:19px;overflow-wrap:anywhere;text-decoration:none;transition:color .25s}
@@ -184,12 +189,10 @@ figure.code:hover .copy,figure.code .copy:focus-visible,figure.code .copy.ok{opa
 .toc svg{position:absolute;top:0;left:0;width:16px;height:100%;overflow:visible;fill:none;stroke-linecap:round;pointer-events:none}
 .toc path{stroke:var(--accent);transition:stroke-dasharray .5s var(--ease),stroke-dashoffset .5s var(--ease),opacity .3s}
 .toc .thread{stroke:var(--line)}
-.toc .read{opacity:.28}
-.toc .tail{opacity:.5}
-.toc .core{stroke-width:1.75}
-.toc .off{opacity:0}
+.toc .read{opacity:.3}
+.toc .bead{stroke-width:5;transition:none}
 .toc-mini{display:none;margin-top:28px;border-block:1px solid var(--line);font-size:14px}
-.toc-mini summary{padding:11px 0;color:var(--fg2);cursor:pointer}
+.toc-mini summary{color:var(--fg2)}
 .toc-mini ul{padding-bottom:12px}
 .toc-mini a{display:block;padding:5px 0;color:var(--fg2);text-decoration:none}
 .toc-mini .d3 a{padding-left:16px}

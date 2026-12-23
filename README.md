@@ -4,13 +4,16 @@
 
 Fast docs sites from plain Markdown, written in [Blood](https://github.com/anomalyco/blood).
 One binary, no Node, no config language. Pages are static HTML that read well with scripts
-off. A 4 KB script adds search, tabs, copy buttons and the theme toggle.
+off. One small script adds search, instant page changes, tabs, copy buttons and the theme toggle.
 
 ```sh
 bloodline dev            # serve on 127.0.0.1:3000, rebuild and reload on save
 bloodline check          # broken links, anchors, files, includes; exit 1 on errors
 bloodline build --out _site
 ```
+
+Each command takes `--root DIR`. Without it, bloodline uses the current folder if it holds
+`bloodline.md`, else `docs`. `dev` takes `--port`.
 
 ## A docs folder
 
@@ -47,7 +50,7 @@ css: /fonts/fonts.css
 
 - [Install](start/install.md)
   - [Windows](start/windows.md)
-- [Changelog](https://github.com/MarrowMC/marrow/releases)
+- [Changelog](changelog.md)
 ```
 
 `## Group` starts a sidebar group. Indent two spaces per level to nest. A folder entry opens
@@ -66,6 +69,11 @@ the search summary and the `llms.txt` entry, so `check` warns when it is missing
 - GitHub alerts are callouts: `> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`,
   `[!CAUTION]`, with an optional title after the marker.
 
+### Changelog
+
+`layout: changelog` turns a page into a dated log. Each `## 2026-12-23 Title` heading starts an
+entry, newest first. The page also gets an Atom feed at `slug/feed.xml`.
+
 ### Code
 
 ````md
@@ -74,8 +82,8 @@ the search summary and the `llms.txt` entry, so `check` warns when it is missing
 ```
 ````
 
-Code is highlighted at build time. `{2,4-5}` marks lines. `title` (or `file`) captions the
-block and `label` tags it.
+Code is highlighted at build time. `{2,4-5}` marks lines. `title` captions the block and
+`label` tags it.
 
 **Docs compiled from the code.** `src=` fills a block from a file under `src`:
 
@@ -106,8 +114,8 @@ Seven blocks, each `:::name` to `:::`, nestable:
 
 `build` writes, under `--out`:
 
-- `slug/index.html` for each page, with the sidebar, table of contents, previous and next
-  links, and speculation rules that prerender likely next pages.
+- `slug/index.html` for each page, with the sidebar, table of contents, and previous and next
+  links. Links fetch their page on hover, so a click swaps it in at once.
 - `slug.md` next to it: the page as Markdown with includes filled in. "Copy Markdown" uses it.
 - `llms.txt` (every page and its summary, grouped like the sidebar) and `llms-full.txt`
   (every page in reading order).
@@ -137,6 +145,14 @@ blood test
 blood build -o bloodline
 ```
 
-The code is small on purpose: `page.blood` renders Markdown, `code.blood` highlights,
-`site.blood` loads a folder, `build.blood` makes files, `theme.blood` is the HTML, CSS and
-script, `check.blood` finds problems, `serve.blood` is the dev server and `main.blood` the CLI.
+The code is small on purpose, one job per file:
+
+| File | Job |
+|---|---|
+| `main` | the CLI |
+| `site`, `front`, `include` | load a folder, its frontmatter and its `src=` code |
+| `page`, `code`, `text` | render Markdown, highlight code, slugs and escapes |
+| `theme`, `style`, `script` | the HTML, CSS and page script |
+| `build`, `feed`, `search` | the output files, the Atom feed and `find` |
+| `check` | the problems `check` reports |
+| `serve` | the dev server |
