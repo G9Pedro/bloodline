@@ -1,0 +1,31 @@
+namespace bloodline
+
+// The Atom feed of a changelog page.
+
+/// Where page `p` serves its feed, under the docs folder, if it has one. Feed ids must be
+/// absolute, so a site without `url` has no feeds.
+pub fn feed_path(s: Site, p: Page) -> Option<str> {
+    if p.doc.entries.is_empty() || s.cfg.url.is_empty() { .None } else { .Some("${p.slug}/feed.xml") }
+}
+
+/// The feed: one Atom entry per changelog entry, with its HTML.
+pub fn feed_xml(s: Site, p: Page) -> str {
+    let page = "${s.cfg.url}${page_url(s.cfg.base, p.slug)}"
+    let o = std.bytes.Bytes.with_capacity(p.doc.html.len() * 2)
+    wrap(mut o, "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<feed xmlns=\"http://www.w3.org/2005/Atom\" xml:base=\"", page, "\">\n")
+    wrap(mut o, "<title>", "${s.cfg.title} ${p.title}", "</title>\n")
+    wrap(mut o, "<id>", page, "</id>\n")
+    wrap(mut o, "<link href=\"", page, "\"/>\n")
+    wrap(mut o, "<link rel=\"self\" href=\"", "${page}feed.xml", "\"/>\n")
+    wrap(mut o, "<author><name>", s.cfg.title, "</name></author>\n")
+    o.push_str("<updated>${p.doc.entries[0].date}T00:00:00Z</updated>\n")
+    for e in p.doc.entries {
+        wrap(mut o, "<entry>\n<title>", e.title, "</title>\n")
+        wrap(mut o, "<id>", "$page#${e.id}", "</id>\n")
+        wrap(mut o, "<link href=\"", "$page#${e.id}", "\"/>\n")
+        o.push_str("<updated>${e.date}T00:00:00Z</updated>\n")
+        wrap(mut o, "<content type=\"html\">", p.doc.html[e.from..e.to], "</content>\n</entry>\n")
+    }
+    o.push_str("</feed>\n")
+    o.to_str() ?? ""
+}

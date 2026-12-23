@@ -1,611 +1,188 @@
 namespace bloodline
 
-// The page shell, stylesheet and script. Pages are plain HTML that read well with
-// scripts off. The script adds instant navigation, search, copy buttons, tabs, filters,
-// the table-of-contents marker and the theme toggle.
+// The page's HTML. It reads well with scripts off; `script.blood` adds the rest.
 
-/// Sets the theme, the sidebar state and the `js` class before first paint.
-pub const BOOT: str = r#"<script>(()=>{const h=document.documentElement,c=h.classList;c.add('js');let t,s;try{t=localStorage.getItem('bl-theme');s=localStorage.getItem('bl-side')}catch(e){}h.dataset.theme=t||(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark');if(s=='off')c.add('side-off')})()</script>"#
+priv const ICON_MENU: str = r#"<svg class="ic" viewBox="0 0 24 24"><path d="M4 8h16M4 16h16"/></svg>"#
+priv const ICON_PANEL: str = r#"<svg class="ic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>"#
+priv const ICON_SEARCH: str = r#"<svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>"#
+priv const ICON_THEME: str = r#"<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16Z" fill="currentColor"/></svg>"#
 
-priv const ICON_MENU: str = r#"<svg class="ic" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg>"#
-priv const ICON_PANEL: str = r#"<svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg>"#
-priv const ICON_SEARCH: str = r#"<svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>"#
-priv const ICON_LINK: str = r#"<svg class="ic" viewBox="0 0 24 24"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>"#
-priv const ICON_OUT: str = r#"<svg class="ic" viewBox="0 0 24 24"><path d="M7 7h10v10M7 17 17 7"/></svg>"#
-priv const ICON_GITHUB: str = r#"<svg class="ic" viewBox="0 0 24 24"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg>"#
-priv const ICON_SUN: str = r#"<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M6.3 17.7l-1.4 1.4M19.1 4.9l-1.4 1.4"/></svg>"#
-priv const ICON_MOON: str = r#"<svg class="ic" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>"#
-priv const ICON_TOC: str = r#"<svg class="ic" viewBox="0 0 24 24"><path d="M17 6H3M21 12H3M15 18H3"/></svg>"#
-
-/// The stylesheet. Dark by default, light with `data-theme=light`; `--accent` brands it.
-/// The crimson line that runs through the sidebar, the contents rail and the top edge is
-/// the one ornament.
-pub const CSS: str = r#"
-:root{--rail:#09090a;--bg:#0f0f11;--card:#151518;--muted:#1d1d21;--fg:#ededee;--fg2:#a3a3ab;--fg3:#6f6f78;--line:rgba(255,255,255,.075);--accent:#f0525f;
---k:#f97583;--s:#9ecbff;--c:#6a737d;--n:#79b8ff;--t:#b392f0;--f:#b392f0;--p:#ffab70;--o:#c9d1d9;--tag:#85e89d;
---font:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--mono:ui-monospace,"SF Mono","Cascadia Code",Menlo,Consolas,monospace;
---side:268px;--toc:268px;color-scheme:dark}
-[data-theme=light]{--rail:#f5f5f6;--bg:#fff;--card:#fafafa;--muted:#eeeef0;--fg:#111113;--fg2:#5c5c66;--fg3:#93939c;--line:rgba(0,0,0,.085);--accent:#c8102e;
---k:#d73a49;--s:#032f62;--c:#6a737d;--n:#005cc5;--t:#6f42c1;--f:#6f42c1;--p:#e36209;--o:#24292e;--tag:#22863a;color-scheme:light}
-*,*::before,*::after{box-sizing:border-box}
-html{-webkit-text-size-adjust:100%;scroll-padding-top:24px}
-body{margin:0;background:var(--rail);color:var(--fg);font:16px/1.5 var(--font);-webkit-font-smoothing:antialiased}
-.vein{position:fixed;z-index:50;top:0;left:0;right:0;height:2px;transform:scaleX(0);transform-origin:left;background:linear-gradient(90deg,transparent,var(--accent));pointer-events:none}
-a{color:inherit}
-button{color:inherit;font:inherit;cursor:pointer}
-:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-main:focus{outline:0}
-.ic{flex:none;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.skip{position:absolute;left:-999px}
-.skip:focus{left:12px;top:12px;z-index:99;padding:8px 12px;border-radius:8px;background:var(--muted)}
-.icon{display:inline-grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:8px;background:none;color:var(--fg2)}
-.icon:hover{background:var(--muted);color:var(--fg)}
-.side{position:fixed;z-index:20;top:0;bottom:0;left:0;display:flex;flex-direction:column;width:calc(var(--side) + max(0px,(100vw - 1536px) / 2));padding-left:max(0px,(100vw - 1536px) / 2);background:var(--rail);font-size:14px}
-.side-head{padding:12px 16px 4px}
-.brand-row{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:36px}
-.brand{display:flex;align-items:center;gap:10px;padding:0 4px;font-size:15px;font-weight:600;text-decoration:none;white-space:nowrap}
-.brand img{width:22px;height:22px;border-radius:6px;object-fit:contain}
-.search-btn{display:flex;align-items:center;gap:8px;width:100%;height:36px;margin-top:10px;padding:0 6px 0 10px;border:1px solid var(--line);border-radius:9px;background:var(--card);color:var(--fg2);font-size:14px}
-.search-btn:hover{background:var(--muted);color:var(--fg)}
-.keys{display:flex;gap:3px;margin-left:auto}
-kbd{min-width:20px;padding:0 5px;border:1px solid var(--line);border-radius:5px;background:var(--rail);color:var(--fg2);font:12px/20px var(--mono);text-align:center}
-.tree{flex:1;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--line) transparent;padding:12px 12px 32px;-webkit-mask-image:linear-gradient(transparent,#000 12px,#000 calc(100% - 24px),transparent);mask-image:linear-gradient(transparent,#000 12px,#000 calc(100% - 24px),transparent)}
-.tree ul{margin:0;padding:0;list-style:none}
-.tree li{margin:1px 0}
-.tree a{display:flex;align-items:center;gap:9px;min-height:33px;padding:6px 8px 6px 10px;border-radius:8px;color:var(--fg2);line-height:20px;text-decoration:none;overflow-wrap:anywhere;transition:background-color .1s,color .1s}
-.tree a:hover{background:color-mix(in srgb,var(--muted) 70%,transparent);color:var(--fg)}
-.tree a[aria-current]{background:color-mix(in srgb,var(--accent) 9%,transparent);color:var(--fg);font-weight:500}
-.top-links{margin-bottom:12px!important;padding-bottom:12px!important;border-bottom:1px solid var(--line)}
-.tree summary{display:flex;align-items:center;list-style:none;cursor:pointer}
-.tree summary::-webkit-details-marker{display:none}
-.tree summary a{flex:1}
-.tree summary::after{content:"";flex:none;width:6px;height:6px;margin:0 8px 0 auto;border:solid var(--fg3);border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);transition:transform .15s}
-.tree details[open]>summary::after{transform:rotate(45deg)}
-.sec{margin:2px 0}
-.sec>summary{min-height:34px;padding:0 0 0 10px;border-radius:8px;color:var(--fg);font-weight:600;transition:background-color .1s}
-.sec>summary:hover{background:color-mix(in srgb,var(--muted) 70%,transparent)}
-.sec>ul{padding:2px 0 10px}
-.sec li,.tree li li{position:relative}
-.sec li::before,.tree li li::before{content:"";position:absolute;top:-1px;bottom:0;left:13px;width:1px;background:var(--line)}
-.sec li:has(~li [aria-current])::before,.tree li li:has(~li [aria-current])::before{background:color-mix(in srgb,var(--accent) 45%,var(--line))}
-.sec li:has(>a[aria-current])::before,.tree li li:has(>a[aria-current])::before{bottom:auto;height:18px;background:color-mix(in srgb,var(--accent) 70%,var(--line))}
-.sec>ul>li>a,.sec>ul>li>details>summary>a{margin-left:24px}
-.tree ul ul ul,.tree li ul{margin-left:14px}
-.sec a[aria-current],.tree li li a[aria-current]{position:relative}
-.sec a[aria-current]::after,.tree li li a[aria-current]::after{content:"";position:absolute;top:50%;left:-13.5px;width:6px;height:6px;margin-top:-3px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent)}
-.side-foot{display:flex;justify-content:flex-end;padding:8px 16px;border-top:1px solid var(--line)}
-.theme{display:flex;gap:2px;padding:2px;border:1px solid var(--line);border-radius:99px;background:none}
-.theme span{display:grid;place-items:center;width:24px;height:24px;border-radius:99px;color:var(--fg3)}
-.theme .ic{width:14px;height:14px}
-[data-theme=dark] .theme .moon,[data-theme=light] .theme .sun{background:var(--muted);color:var(--fg)}
-.bar,.scrim,.float{display:none}
-.page{display:grid;grid-template-columns:minmax(0,1fr) var(--toc);min-height:calc(100vh - 16px);margin:8px calc(8px + max(0px,(100vw - 1536px) / 2)) 8px calc(var(--side) + max(0px,(100vw - 1536px) / 2));border:1px solid var(--line);border-radius:14px;background:var(--bg)}
-main{min-width:0}
-article{width:100%;max-width:800px;margin:0 auto;padding:48px 32px 40px}
-.eyebrow{margin:0 0 12px;color:var(--fg3);font-size:13.5px;font-weight:500}
-h1{margin:0;font-size:32px;font-weight:650;line-height:1.25;letter-spacing:-.022em}
-.lead{margin:10px 0 0;color:var(--fg2);font-size:17.5px;line-height:28px}
-.actions{display:flex;flex-wrap:wrap;gap:8px;position:relative;margin-top:20px;padding-bottom:22px}
-.actions::after{content:"";position:absolute;right:0;bottom:0;left:0;height:1px;background:linear-gradient(90deg,var(--accent),color-mix(in srgb,var(--accent) 30%,var(--line)) 56px,var(--line) 180px)}
-.btn{display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 11px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--fg2);font-size:12.5px;font-weight:500;text-decoration:none;white-space:nowrap}
-.btn:hover{background:var(--muted);color:var(--fg)}
-.prose{margin-top:30px;color:color-mix(in srgb,var(--fg) 91%,var(--bg));line-height:28px;overflow-wrap:break-word}
-.prose>:first-child{margin-top:0!important}
-.prose h2,.prose h3,.prose h4{color:var(--fg);font-weight:600;letter-spacing:-.01em;scroll-margin-top:8px}
-.prose h2{margin:48px 0 20px;font-size:24px;line-height:32px}
-.prose h3{margin:32px 0 12px;font-size:20px;line-height:30px}
-.prose h4{margin:24px 0 8px;font-size:16px}
-.anchor{text-decoration:none}
-.anchor::after{content:"";display:inline-block;width:14px;height:14px;margin-left:8px;background:var(--fg3);opacity:0;-webkit-mask:var(--i-link) center/contain no-repeat;mask:var(--i-link) center/contain no-repeat;transition:opacity .15s}
-.anchor:hover::after{opacity:1}
-.prose p,.prose ul,.prose ol{margin:20px 0}
-.prose li>ul,.prose li>ol{margin:6px 0}
-.prose ul,.prose ol{padding-left:24px}
-.prose li{margin:8px 0;padding-left:4px}
-.prose li::marker{color:var(--fg3)}
-.prose a:not(.anchor){color:var(--fg);font-weight:500;text-decoration:underline;text-decoration-color:var(--accent);text-decoration-thickness:1.5px;text-underline-offset:3.5px;transition:opacity .15s}
-.prose a:not(.anchor):hover{opacity:.8}
-.prose strong{color:var(--fg);font-weight:600}
-.prose hr{margin:40px 0;border:0;border-top:1px solid var(--line)}
-.prose img,.prose video{display:block;max-width:100%;height:auto;margin:24px 0;border:1px solid var(--line);border-radius:12px}
-.prose blockquote{margin:20px 0;padding:0 16px;border-left:2px solid var(--line);color:var(--fg2)}
-:not(pre)>code{padding:1.5px 5px;border-radius:5px;background:var(--muted);font:.82em var(--mono);overflow-wrap:anywhere}
-td>code,th>code{overflow-wrap:normal}
-.table{margin:24px 0;overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--card)}
-table{width:100%;border-collapse:collapse;font-size:14px;line-height:22px}
-th,td{padding:10px 14px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
-th+th,td+td{border-left:1px solid var(--line)}
-th{background:var(--muted);color:var(--fg);font-weight:600}
-tr:last-child td{border-bottom:0}
-figure.code{position:relative;margin:18px 0;overflow:hidden;border:1px solid var(--line);border-radius:12px;background:var(--card);box-shadow:0 1px 3px rgba(0,0,0,.08)}
-figcaption{display:flex;align-items:center;gap:8px;height:38px;padding:0 44px 0 14px;overflow:hidden;border-bottom:1px solid var(--line);color:var(--fg2);font-size:13.5px;white-space:nowrap}
-figcaption::before{content:"";flex:none;width:14px;height:14px;background:currentColor;-webkit-mask:var(--i-file) center/contain no-repeat;mask:var(--i-file) center/contain no-repeat}
-.label{order:1;margin-left:auto;padding:0 6px;border:1px solid var(--line);border-radius:5px;color:var(--accent);font-size:11px;font-weight:600;line-height:18px}
-.bare .label{order:0;margin-left:0}
-pre{max-height:600px;margin:0;padding:14px 16px;overflow:auto;color:var(--o);font:13px/1.65 var(--mono);tab-size:4;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
-pre code{font:inherit}
-.hl{display:block;margin:0 -16px;padding:0 14px;border-left:2px solid var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent)}
-.k{color:var(--k)}.s{color:var(--s)}.c{color:var(--c)}.n{color:var(--n)}.t{color:var(--t)}.f{color:var(--f)}.p{color:var(--p)}.o{color:var(--o)}.a{color:var(--tag)}.d{color:#f87171}.i{color:var(--tag)}
-.copy{position:absolute;top:6px;right:6px;display:grid;place-items:center;width:28px;height:26px;padding:0;border:1px solid transparent;border-radius:7px;background:var(--card);color:var(--fg2)}
-.copy::before{content:"";width:14px;height:14px;background:currentColor;-webkit-mask:var(--i-copy) center/contain no-repeat;mask:var(--i-copy) center/contain no-repeat}
-.copy:hover{border-color:var(--line);background:var(--muted);color:var(--fg)}
-.copy.ok::before{-webkit-mask-image:var(--i-check);mask-image:var(--i-check)}
-@media(hover:hover){figure.code:not(:has(figcaption)) .copy{opacity:0}
-figure.code:hover .copy,figure.code .copy:focus-visible,figure.code .copy.ok{opacity:1}}
-.callout{--cc:#3b82f6;--ci:var(--i-info);position:relative;margin:20px 0;padding:12px 16px 12px 22px;border:1px solid var(--line);border-radius:12px;background:var(--card);box-shadow:0 2px 8px rgba(0,0,0,.08);color:var(--fg2);font-size:14px;line-height:22px}
-.callout::before{content:"";position:absolute;top:10px;bottom:10px;left:8px;width:2px;border-radius:2px;background:color-mix(in srgb,var(--cc) 65%,transparent)}
-.callout>*{margin:6px 0 0!important}
-.callout-title{display:flex;align-items:center;gap:8px;margin:0!important;color:var(--fg);font-weight:500}
-.callout-title::before{content:"";flex:none;width:16px;height:16px;background:var(--cc);-webkit-mask:var(--ci) center/contain no-repeat;mask:var(--ci) center/contain no-repeat}
-.callout.tip{--cc:#10b981;--ci:var(--i-tip)}.callout.important{--cc:#a855f7}.callout.warning{--cc:#f59e0b;--ci:var(--i-warn)}.callout.caution{--cc:#ef4444;--ci:var(--i-warn)}
-.tabs{margin:18px 0}
-.tablist{display:none}
-.js .tabs{overflow:hidden;border:1px solid var(--line);border-radius:12px;background:var(--card)}
-.js .tablist{display:flex;gap:16px;padding:0 16px;overflow-x:auto;border-bottom:1px solid var(--line)}
-.tablist button{height:38px;padding:0;border:0;border-bottom:1.5px solid transparent;background:none;color:var(--fg2);font-size:14px;font-weight:500;white-space:nowrap}
-.tablist button:hover{color:var(--fg)}
-.tablist button[aria-selected=true]{border-color:var(--accent);color:var(--accent)}
-.js .tabs>figure{margin:0;border:0;border-radius:0;box-shadow:none}
-.js .tabs .bare,.js .tabs .label{display:none}
-.compare{display:grid;gap:0 12px;margin:18px 0}
-.compare>figure{min-width:0;margin:0 0 12px}
-@media(min-width:1280px){.compare{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
-.details{margin:18px 0;border:1px solid var(--line);border-radius:10px;background:var(--card)}
-.details>summary{display:flex;align-items:center;gap:10px;padding:10px 16px;color:var(--fg);font-weight:500;list-style:none;cursor:pointer}
-.details>summary::-webkit-details-marker{display:none}
-.details>summary::before{content:"";width:6px;height:6px;border:solid var(--fg3);border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);transition:transform .15s}
-.details[open]>summary::before{transform:rotate(45deg)}
-.details>div{padding:0 16px;border-top:1px solid var(--line)}
-.steps>ol{padding-left:0;list-style:none;counter-reset:s}
-.steps>ol>li{position:relative;margin:0;padding:0 0 24px 44px;counter-increment:s}
-.steps>ol>li::before{content:counter(s);position:absolute;top:0;left:0;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--muted);color:var(--fg);font-size:13px;font-weight:600}
-.steps>ol>li:not(:last-child)::after{content:"";position:absolute;top:34px;bottom:4px;left:14px;width:1px;background:var(--line)}
-.files{margin:18px 0;padding:10px 16px;border:1px solid var(--line);border-radius:12px;background:var(--card);font:13px/1.9 var(--mono)}
-.files ul{margin:0!important;padding-left:18px;list-style:none}
-.files>ul{padding-left:0}
-.files li{margin:0!important;padding:0}
-.files code{padding:0;border:0;background:none}
-.prose .cards>ul{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px;padding:0;list-style:none}
-.prose .cards li{position:relative;margin:0;padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--card);box-shadow:0 1px 3px rgba(0,0,0,.08);color:var(--fg2);font-size:14px;line-height:21px;transition:background-color .15s}
-.prose .cards li:hover{background:var(--muted)}
-.prose .cards li a{display:block;margin-bottom:4px;font-size:15px;text-decoration:none}
-.prose .cards li a::after{content:"";position:absolute;inset:0}
-.filter-input{width:100%;height:36px;margin:8px 0;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--fg);font:inherit;font-size:14px}
-.page-foot{margin-top:56px}
-.edit{display:inline-flex;align-items:center;gap:8px;color:var(--fg2);font-size:14px;text-decoration:none}
-.edit:hover{color:var(--fg)}
-.pager{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:20px}
-.pager a{display:flex;flex-direction:column;gap:6px;padding:16px;border:1px solid var(--line);border-radius:10px;font-size:14px;text-decoration:none;transition:background-color .15s}
-.pager a:hover{background:var(--muted)}
-.pager b{display:flex;align-items:center;gap:8px;font-weight:500}
-.pager small{color:var(--fg2);font-size:13px}
-.pager .next{grid-column:2;text-align:right}
-.pager .next b{justify-content:flex-end}
-.pager b::before,.pager b::after{width:6px;height:6px;border:solid currentColor;border-width:1.5px 0 0 1.5px}
-.pager .prev b::before{content:"";flex:none;transform:rotate(-45deg)}
-.pager .next b::after{content:"";flex:none;transform:rotate(135deg)}
-.toc{position:sticky;top:0;align-self:start;height:100vh;overflow-y:auto;scrollbar-width:none;padding:48px 16px 24px 0;font-size:13.5px}
-.toc-title{display:flex;align-items:center;gap:8px;margin:0 0 10px;color:var(--fg2)}
-.toc ul,.toc-mini ul{margin:0;padding:0;list-style:none}
-.toc ul{position:relative}
-.toc ul svg{position:absolute;top:0;left:0;overflow:visible;fill:none;stroke-width:1;pointer-events:none}
-.toc .base{stroke:var(--line)}
-.toc .lit{stroke:var(--accent);stroke-width:1.5;clip-path:inset(0 -4px 100% -4px);transition:clip-path .2s}
-.toc a{display:block;padding:6px 0 6px 15px;color:var(--fg2);line-height:19px;overflow-wrap:anywhere;text-decoration:none;transition:color .15s}
-.toc .d3 a{padding-left:27px}
-.toc a:hover{color:var(--fg)}
-.toc a.on{color:var(--fg)}
-.toc-mini{display:none;margin-top:24px;border:1px solid var(--line);border-radius:10px;background:var(--card);font-size:14px}
-.toc-mini summary{display:flex;align-items:center;gap:8px;padding:9px 14px;color:var(--fg2);cursor:pointer}
-.toc-mini ul{padding:4px 14px 10px;border-top:1px solid var(--line)}
-.toc-mini a{display:block;padding:5px 0;color:var(--fg2);text-decoration:none}
-.toc-mini .d3 a{padding-left:14px}
-dialog.search{width:min(600px,calc(100vw - 24px));margin:max(12px,14vh) auto auto;padding:0;overflow:hidden;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--fg);box-shadow:0 24px 64px rgba(0,0,0,.4)}
-dialog.search::backdrop{background:rgba(0,0,0,.45);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
-.find{display:flex;align-items:center;gap:10px;padding:0 12px 0 16px}
-.find .ic{width:18px;height:18px;color:var(--fg2)}
-.find input{flex:1;min-width:0;height:52px;padding:0;border:0;outline:0;background:none;color:var(--fg);font:inherit;font-size:17px}
-.find kbd{cursor:pointer}
-.search ul{max-height:min(440px,60vh);margin:0;padding:6px;overflow-y:auto;border-top:1px solid var(--line);list-style:none}
-.search ul:empty{display:none}
-.search li a{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;font-size:14px;text-decoration:none}
-.search li a>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.search li a .ic{color:var(--fg3)}
-.search li.sub a{margin-left:17px;padding-left:19px;border-left:1px solid var(--line);border-radius:0 8px 8px 0;color:var(--fg2)}
-.search li a.on{background:var(--muted);color:var(--fg)}
-.search mark{background:none;color:var(--accent);text-decoration:underline}
-.search .empty{padding:28px;color:var(--fg2);font-size:14px;text-align:center}
-:root{--i-link:url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'><path d='M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7'/></svg>");
---i-copy:url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linejoin='round'><rect x='8' y='8' width='14' height='14' rx='2'/><path d='M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2'/></svg>");
---i-check:url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'><path d='M20 6 9 17l-5-5'/></svg>");
---i-file:url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linejoin='round'><path d='M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z'/><path d='M14 2v4a2 2 0 0 0 2 2h4'/></svg>");
---i-info:url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill-rule='evenodd' d='M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm-1.2 8.5h2.4V17h-2.4Zm1.2-4.2a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Z'/></svg>");
---i-tip:url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M12 2a7 7 0 0 0-4 12.7V17h8v-2.300A7 7 0 0 0 12 2ZM9 19h6v1a2 2 0 0 1-2 2h-2a2 2 0 0 1-2-2Z'/></svg>");
---i-warn:url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill-rule='evenodd' d='M10.3 3.6a2 2 0 0 1 3.4 0l8 13.9a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3ZM10.9 8.5v5.5h2.2V8.500Zm1.1 7a1.3 1.3 0 1 0 0 2.6 1.3 1.3 0 0 0 0-2.6Z'/></svg>")}
-@media(min-width:768px){.side-off .side{visibility:hidden;transform:translateX(-100%)}
-.side-off .page{margin-left:calc(8px + max(0px,(100vw - 1536px) / 2))}
-.side-off .float{position:fixed;z-index:25;top:12px;left:12px;display:flex;gap:2px;padding:3px;border:1px solid var(--line);border-radius:10px;background:var(--card)}
-.side{transition:transform .2s,visibility .2s}}
-@media(max-width:1279px){.page{display:block}
-.toc{display:none}
-.toc-mini{display:block}}
-@media(max-width:767px){html{scroll-padding-top:72px}
-.bar{position:sticky;z-index:15;top:0;display:flex;align-items:center;gap:4px;height:56px;padding:0 10px 0 16px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--bg) 85%,transparent);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
-.bar .brand{margin-right:auto;padding:0}
-body{background:var(--bg)}
-.side{z-index:30;width:min(320px,86vw);padding-left:0;border-right:1px solid var(--line);visibility:hidden;transform:translateX(-100%);transition:transform .2s,visibility .2s}
-.nav-open .side{visibility:visible;transform:none}
-.nav-open .scrim{position:fixed;z-index:25;inset:0;display:block;background:rgba(0,0,0,.45)}
-.nav-open{overflow:hidden}
-.side .collapse{display:none}
-.page{margin:0;border:0;border-radius:0}
-article{padding:24px 18px 40px}
-h1{font-size:28px}
-.pager{grid-template-columns:1fr}
-.pager .next{grid-column:1}
-.keys{display:none}
-table:has(th:nth-child(3)){min-width:640px}}
-@media print{.side,.bar,.toc,.toc-mini,.actions,.copy,.pager,.vein{display:none}
-.page{display:block;margin:0;border:0}}
-"#
-
-/// The page script. Links between pages fetch and swap the article in place, so the
-/// sidebar never reloads; hovering a link fetches it ahead of the click.
-pub const JS: str = r#"
-(()=>{
-const d=document,h=d.documentElement,B=h.dataset.base;
-const $=(s,e=d)=>e.querySelector(s),$$=(s,e=d)=>[...e.querySelectorAll(s)];
-const store=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
-if(/Mac|iP/.test(navigator.platform))for(const k of $$('.keys kbd:first-child'))k.textContent='⌘';
-const copy=(t,b)=>navigator.clipboard.writeText(t).then(()=>{b.classList.add('ok');const s=$('span',b),o=s?.textContent;if(s)s.textContent='Copied';setTimeout(()=>{b.classList.remove('ok');if(s)s.textContent=o},1200)});
-const drawer=on=>{h.classList.toggle('nav-open',on);$('.menu')?.setAttribute('aria-expanded',on)};
-let marks=[],links=[],tick;
-function rail(){const u=$('.toc ul');if(!u||!u.offsetHeight)return;let p='',px;
-for(const a of links){const x=a.parentNode.className=='d3'?13:1,t=a.offsetTop+6,z=a.offsetTop+a.offsetHeight-6;p+=(p?'L':'M')+x+' '+t+'L'+x+' '+z;px=x}
-for(const s of $$('svg',u))s.remove();
-u.insertAdjacentHTML('beforeend',['base','lit'].map(c=>'<svg class="'+c+'" width="16" height="'+u.offsetHeight+'"><path d="'+p+'"/></svg>').join(''))}
-function spy(){const v=$('.vein'),m=h.scrollHeight-innerHeight;v.style.transform='scaleX('+(m>200?Math.min(1,scrollY/m):0)+')';
-if(!links.length)return;
-const end=$('.prose').getBoundingClientRect().bottom;let a=-1,z=-1;
-for(let i=0;i<marks.length;i++){if(!marks[i])continue;const top=marks[i].getBoundingClientRect().top,next=marks[i+1]?marks[i+1].getBoundingClientRect().top:end;
-if(next>64&&top<innerHeight-8){if(a<0)a=i;z=i}}
-links.forEach((l,i)=>l.classList.toggle('on',a>=0&&i>=a&&i<=z));
-const lit=$('.toc .lit');
-if(lit){const top=a<0?0:links[a].offsetTop,low=a<0?0:links[z].offsetTop+links[z].offsetHeight;lit.style.clipPath='inset('+top+'px -4px '+(lit.height.baseVal.value-low)+'px -4px)'}}
-addEventListener('scroll',()=>{if(!tick)tick=requestAnimationFrame(()=>{tick=0;spy()})},{passive:true});
-addEventListener('resize',()=>{rail();spy()});
-function enhance(){
-for(const f of $$('figure.code')){const b=d.createElement('button');b.className='copy';b.type='button';b.title='Copy';b.setAttribute('aria-label','Copy code');f.append(b)}
-for(const t of $$('.tabs'))tab(t,0);
-for(const w of $$('.filter')){const i=$('input',w);i.oninput=()=>{const q=i.value.toLowerCase().trim();for(const r of $$('tbody tr,li',w))r.hidden=!!q&&!r.textContent.toLowerCase().includes(q)}}
-links=$$('.toc a');marks=links.map(a=>d.getElementById(decodeURIComponent(a.hash.slice(1))));rail();spy()}
-function tab(t,i){$$('[role=tab]',t).forEach((b,j)=>b.setAttribute('aria-selected',i==j));$$(':scope>figure',t).forEach((f,j)=>f.hidden=i!=j)}
-function mark(path,first){let cur;for(const a of $$('.tree a')){const on=a.pathname==path&&a.origin==location.origin;if(on){a.setAttribute('aria-current','page');cur=a}else a.removeAttribute('aria-current')}
-if(!cur)return;for(let e=cur.closest('details');e;e=e.parentElement.closest('details'))e.open=true;
-const t=$('.tree'),r=cur.getBoundingClientRect(),q=t.getBoundingClientRect();if(r.top<q.top+16||r.bottom>q.bottom-24)t.scrollTop+=r.top-q.top-(first?q.height/2:q.height/3)}
-const cache=new Map();
-function get(path){let p=cache.get(path);if(!p){p=fetch(path).then(r=>{if(!r.ok||r.redirected||!(r.headers.get('content-type')||'').startsWith('text/html'))throw 0;return r.text()});cache.set(path,p);p.catch(()=>cache.delete(path))}return p}
-const local=a=>a&&a.origin==location.origin&&a.pathname.startsWith(B)&&a.pathname.endsWith('/')&&!a.target&&!a.hasAttribute('download')&&!a.search;
-const sheet=$('link[rel=stylesheet]').getAttribute('href');
-let here=location.pathname,want;
-function scroll(y){if(y!=null)return scrollTo(0,y);const id=decodeURIComponent(location.hash.slice(1)),el=id&&d.getElementById(id);el?el.scrollIntoView():scrollTo(0,0)}
-async function go(url,pop,y){want=url.href;let n;
-try{n=new DOMParser().parseFromString(await get(url.pathname),'text/html')}catch(e){location.href=url.href;return}
-if(want!=url.href)return;
-if(n.documentElement.dataset.base!=B||$('link[rel=stylesheet]',n)?.getAttribute('href')!=sheet){location.href=url.href;return}
-if(!pop){history.replaceState({y:scrollY},'');history.pushState(null,'',url.href)}
-here=url.pathname;d.title=n.title;
-for(const s of ['link[rel=canonical]','link[rel=alternate]','meta[name=description]']){const a=$(s),b=$(s,n);if(a&&b)a.replaceWith(b)}
-$('.page').replaceWith($('.page',n));
-drawer(false);mark(here);enhance();scroll(pop?y||0:null);spy();$('#content').focus({preventScroll:true})}
-history.scrollRestoration='manual';
-addEventListener('scrollend',()=>history.replaceState({y:scrollY},''));
-addEventListener('pagehide',()=>history.replaceState({y:scrollY},''));
-addEventListener('popstate',e=>{if(location.pathname!=here)go(new URL(location.href),true,e.state?.y);else if(e.state)scrollTo(0,e.state.y)});
-const ahead=e=>{const a=e.target.closest?.('a');if(local(a)&&a.pathname!=here)get(a.pathname).catch(()=>{})};
-for(const t of ['pointerover','touchstart','focusin'])d.addEventListener(t,ahead,{passive:true});
-d.addEventListener('click',e=>{const t=e.target;
-if(t.closest('.search-btn'))return open();
-if(t.closest('.theme')){const v=h.dataset.theme=='light'?'dark':'light';h.dataset.theme=v;return store('bl-theme',v)}
-if(t.closest('.menu'))return drawer(!h.classList.contains('nav-open'));
-if(t.closest('.scrim'))return drawer(false);
-if(t.closest('.collapse,.expand'))return store('bl-side',h.classList.toggle('side-off')?'off':'on');
-const c=t.closest('.copy');if(c)return copy($('pre',c.parentNode).textContent,c);
-const m=t.closest('.copy-md');if(m)return fetch(m.dataset.md).then(r=>r.text()).then(x=>copy(x,m));
-const b=t.closest('[role=tab]');if(b){const s=b.closest('.tabs');return tab(s,$$('[role=tab]',s).indexOf(b))}
-const a=t.closest('a');
-if(!local(a)||e.defaultPrevented||e.button||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;
-if(a.pathname==here){if(!a.hash){e.preventDefault();drawer(false);scrollTo(0,0)}return}
-e.preventDefault();if(a.closest('.tree'))for(const x of $$('.tree a'))x.toggleAttribute('aria-current',x==a);go(new URL(a.href))});
-let idx,dlg,inp,ul,sel=0;
-const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]);
-const load=()=>idx||(idx=fetch(B+'search.json').then(r=>r.json()).then(j=>j.map(p=>({u:p.u,t:p.t,T:p.t.toLowerCase(),s:p.s.map(s=>({i:s[0],h:s[1],x:s[2],H:s[1].toLowerCase(),X:s[2].toLowerCase()}))}))).catch(e=>{idx=0;throw e}));
-const hi=(s,ws)=>{let o=esc(s);if(ws.length)o=o.replace(new RegExp('('+ws.map(w=>esc(w).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|')+')(?![^&;]*;)','gi'),'<mark>$1</mark>');return o};
-function snip(t,ws){const l=t.toLowerCase();let i=-1;for(const w of ws){const j=l.indexOf(w);if(j>=0&&(i<0||j<i))i=j}
-const a=Math.max(0,i-30);return(a?'…':'')+t.slice(a,a+120)}
-function find(all,ws){const out=[];for(const p of all){const hits=[];let best=0;
-for(const s of p.s){let n=0,all=true;for(const w of ws){const t=p.T.includes(w),g=s.H.includes(w);if(!t&&!g&&!s.X.includes(w)){all=false;break}n+=g?6:t?3:1}
-if(!all||(!s.h&&ws.every(w=>p.T.includes(w)))){if(all)best=Math.max(best,n+20);continue}
-if(ws.every(w=>p.T.includes(w))&&!ws.some(w=>s.H.includes(w)))continue;
-hits.push([n,s]);best=Math.max(best,n)}
-if(best){hits.sort((a,b)=>b[0]-a[0]);out.push([best+(ws.every(w=>p.T.includes(w))?20:0),p,hits.slice(0,3)])}}
-return out.sort((a,b)=>b[0]-a[0]).slice(0,12)}
-const PAGE='<svg class="ic" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg>';
-async function run(){const q=inp.value,ws=q.toLowerCase().trim().split(/\s+/).filter(Boolean);
-if(!ws.length){ul.innerHTML='';return}
-let all;try{all=await load()}catch(e){ul.innerHTML='<li class="empty">Search could not load</li>';return}
-if(q!=inp.value)return;
-let o='';for(const [,p,hits] of find(all,ws)){o+='<li><a href="'+esc(p.u)+'">'+PAGE+'<span>'+hi(p.t,ws)+'</span></a></li>';
-for(const [,s] of hits){const inHead=ws.some(w=>s.H.includes(w));o+='<li class="sub"><a href="'+esc(p.u)+(s.i?'#'+esc(s.i):'')+'"><span>'+hi(inHead?s.h:snip(s.x,ws),ws)+'</span></a></li>'}}
-ul.innerHTML=o||'<li class="empty">No results</li>';sel=0;pick(0)}
-function pick(n){const as=$$('a',ul);if(!as.length)return;sel=(n+as.length)%as.length;as.forEach((a,i)=>a.classList.toggle('on',i==sel));as[sel].scrollIntoView({block:'nearest'})}
-function open(){if(!dlg){dlg=d.createElement('dialog');dlg.className='search';
-dlg.innerHTML='<div class="find">'+$('.search-btn .ic').outerHTML+'<input placeholder="Search" aria-label="Search docs" autocomplete="off" spellcheck="false"><kbd>ESC</kbd></div><ul></ul>';d.body.append(dlg);
-inp=$('input',dlg);ul=$('ul',dlg);inp.oninput=run;
-inp.onkeydown=e=>{if(e.key=='ArrowDown'||e.key=='ArrowUp'){e.preventDefault();pick(sel+(e.key=='ArrowDown'?1:-1))}else if(e.key=='Enter'){e.preventDefault();$('a.on',ul)?.click()}};
-ul.onpointermove=e=>{const a=e.target.closest('a');if(a&&!a.classList.contains('on'))pick($$('a',ul).indexOf(a))};
-dlg.onclick=e=>{if(e.target==dlg||e.target.closest('a,kbd'))dlg.close()}}
-drawer(false);dlg.showModal();inp.select();load().catch(()=>{})}
-d.addEventListener('keydown',e=>{if((e.key=='k'&&(e.metaKey||e.ctrlKey))||(e.key=='/'&&!/INPUT|TEXTAREA/.test(d.activeElement.tagName))){e.preventDefault();open()}else if(e.key=='Escape')drawer(false)});
-enhance();mark(here,true);
-if(history.state?.y)scrollTo(0,history.state.y);
-})();
-"#
-
-/// `src` with each line trimmed and blank lines dropped; `join` goes between lines.
-pub fn squeeze(src: str, join: str) -> str {
-    let o = std.bytes.Bytes.with_capacity(src.len())
-    for row in src.split("\n") {
-        let t = row.trim()
-        if t.is_empty() { continue }
-        if o.len() > 0 { o.push_str(join) }
-        o.push_str(t)
-    }
-    o.to_str() ?? ""
+/// What every page of a build shares.
+pub struct Look {
+    pub css: str
+    pub js: str
+    /// Adds the script that reloads the page when `bloodline dev` rebuilds.
+    pub dev: bool
 }
 
-/// Appends the sidebar, marking page `slug` current and opening the folders around it.
-pub fn nav_html(mut o: std.bytes.Bytes, nav: [NavItem], base: str, slug: str) {
-    let depth: u64 = 0
-    let group: str = "\n"
-    let open = open_group(nav, slug)
-    for k in 0..nav.len() {
-        let it = nav[k].clone()
-        if it.group != group {
-            while depth > 0 {
-                o.push_str("</ul></details></li>")
-                depth -= 1
-            }
-            if group != "\n" { close_group(mut o, group) }
-            group = it.group.clone()
-            if !group.is_empty() {
-                o.push_str(if group == open { "<details class=\"sec\" open><summary>" } else { "<details class=\"sec\"><summary>" })
-                esc(mut o, group)
-                o.push_str("</summary>")
-            }
-            o.push_str("<ul>")
-        }
-        while depth > it.depth {
-            o.push_str("</ul></details></li>")
-            depth -= 1
-        }
-        let kids = k + 1 < nav.len() && nav[k + 1].group == it.group && nav[k + 1].depth > it.depth
-        if kids {
-            o.push_str(if holds(nav, k, slug) { "<li><details open><summary>" } else { "<li><details><summary>" })
-        } else {
-            o.push_str("<li>")
-        }
-        let href = if it.href.is_empty() { page_url(base, it.slug) } else { it.href.clone() }
-        o.push_str("<a href=\"")
-        esc(mut o, href)
-        o.push_str(if it.href.is_empty() && it.slug == slug { "\" aria-current=\"page\">" } else { "\">" })
-        esc(mut o, it.label)
-        o.push_str("</a>")
-        if kids {
-            o.push_str("</summary><ul>")
-            depth += 1
-        } else {
-            o.push_str("</li>")
-        }
-    }
-    while depth > 0 {
-        o.push_str("</ul></details></li>")
-        depth -= 1
-    }
-    if group != "\n" { close_group(mut o, group) }
-}
-
-priv fn close_group(mut o: std.bytes.Bytes, group: str) {
-    o.push_str(if group.is_empty() { "</ul>" } else { "</ul></details>" })
-}
-
-/// The section that starts open: the one holding page `slug`, else the first named one.
-priv fn open_group(nav: [NavItem], slug: str) -> str {
-    for n in nav {
-        if n.href.is_empty() && n.slug == slug && !n.group.is_empty() { return n.group.clone() }
-    }
-    for n in nav {
-        if !n.group.is_empty() { return n.group.clone() }
-    }
-    ""
-}
-
-/// True when item `k` or one of the items nested under it is page `slug`.
-priv fn holds(nav: [NavItem], k: u64, slug: str) -> bool {
-    if nav[k].href.is_empty() && nav[k].slug == slug { return true }
-    let j = k + 1
-    while j < nav.len() && nav[j].group == nav[k].group && nav[j].depth > nav[k].depth {
-        if nav[j].href.is_empty() && nav[j].slug == slug { return true }
-        j += 1
-    }
-    false
-}
-
-/// The pages in reading order: the sidebar first, then pages it leaves out.
-pub fn reading_order(s: Site) -> Vec<u64> {
-    let out: Vec<u64> = []
-    let seen: Set<u64> = Set.new()
-    for it in s.nav {
-        if !it.href.is_empty() { continue }
-        if s.by_slug.lookup(it.slug) is .Some(i) {
-            if seen.insert(i) { out.push(i) }
-        }
-    }
-    for i in 0..s.pages.len() {
-        if seen.insert(i) { out.push(i) }
-    }
-    out
-}
-
-/// One full HTML page.
-pub fn shell(s: Site, order: [u64], at: u64, css: str, js: str, dev: bool) -> str {
-    let c = s.cfg.clone()
-    let i = order[at]
-    let p = s.pages[i].clone()
-    let base = c.base.clone()
-    let o = std.bytes.Bytes.with_capacity(p.html.len() + 16384)
-    o.push_str("<!doctype html><html lang=\"en\" data-base=\"$base\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>")
-    esc(mut o, p.title)
-    if p.title != c.title {
-        o.push_str(" · ")
-        esc(mut o, c.title)
-    }
-    o.push_str("</title>")
-    let desc = if p.description.is_empty() { c.description.clone() } else { p.description.clone() }
-    if !desc.is_empty() {
-        o.push_str("<meta name=\"description\" content=\"")
-        esc(mut o, desc)
-        o.push_str("\"><meta property=\"og:description\" content=\"")
-        esc(mut o, desc)
-        o.push_str("\">")
-    }
-    o.push_str("<meta property=\"og:title\" content=\"")
-    esc(mut o, p.title)
-    o.push_str("\"><meta property=\"og:type\" content=\"article\">")
-    let url = page_url(base, p.slug)
-    if !c.url.is_empty() {
-        o.push_str("<link rel=\"canonical\" href=\"")
-        esc(mut o, "${c.url}$url")
-        o.push_str("\">")
-    }
-    o.push_str("<link rel=\"alternate\" type=\"text/markdown\" href=\"${base}${p.file}\">")
-    o.push_str("<link rel=\"stylesheet\" href=\"$base$css\">")
-    for sheet in c.css {
-        o.push_str("<link rel=\"stylesheet\" href=\"")
-        esc(mut o, sheet)
-        o.push_str("\">")
-    }
-    if !c.accent.is_empty() {
-        o.push_str("<style>:root{--accent:")
-        esc(mut o, c.accent)
-        o.push_str("}</style>")
-    }
-    o.push_str(BOOT)
-    o.push_str("<script src=\"$base$js\" defer></script></head><body><a class=\"skip\" href=\"#content\">Skip to content</a><div class=\"vein\" aria-hidden=\"true\"></div>")
-    o.push_str("<header class=\"bar\">")
-    brand(mut o, c)
-    o.push_str("<button class=\"icon search-btn-icon search-btn\" type=\"button\" aria-label=\"Search\" style=\"width:32px;margin:0;padding:0;border:0;background:none;justify-content:center\">$ICON_SEARCH</button><button class=\"icon menu\" type=\"button\" aria-label=\"Menu\" aria-expanded=\"false\">$ICON_MENU</button></header>")
-    o.push_str("<div class=\"float\"><button class=\"icon expand\" type=\"button\" aria-label=\"Show sidebar\">$ICON_PANEL</button><button class=\"icon search-btn\" type=\"button\" aria-label=\"Search\" style=\"width:32px;height:32px;margin:0;padding:0;border:0;background:none;justify-content:center\">$ICON_SEARCH</button></div>")
-    o.push_str("<aside class=\"side\"><div class=\"side-head\"><div class=\"brand-row\">")
-    brand(mut o, c)
-    o.push_str("<button class=\"icon collapse\" type=\"button\" aria-label=\"Hide sidebar\">$ICON_PANEL</button></div><button class=\"search-btn\" type=\"button\">$ICON_SEARCH<span>Search</span><span class=\"keys\"><kbd>Ctrl</kbd><kbd>K</kbd></span></button></div>")
-    o.push_str("<nav class=\"tree\" aria-label=\"Docs\">")
-    if !c.links.is_empty() || !c.repo.is_empty() {
-        o.push_str("<ul class=\"top-links\">")
-        for l in c.links {
-            if l.href == base { continue }
-            o.push_str("<li><a href=\"")
-            esc(mut o, l.href)
-            o.push_str("\">")
-            o.push_str(if l.href.starts_with("/") { ICON_LINK } else { ICON_OUT })
-            esc(mut o, l.label)
-            o.push_str("</a></li>")
-        }
-        if !c.repo.is_empty() {
-            o.push_str("<li><a href=\"")
-            esc(mut o, c.repo)
-            o.push_str("\">$ICON_GITHUB")
-            o.push_str(if c.repo.contains("github.com/") { "GitHub" } else { "Source" })
-            o.push_str("</a></li>")
-        }
-        o.push_str("</ul>")
-    }
-    nav_html(mut o, s.nav, base, p.slug)
-    o.push_str("</nav><div class=\"side-foot\"><button class=\"theme\" type=\"button\" aria-label=\"Toggle theme\"><span class=\"sun\">$ICON_SUN</span><span class=\"moon\">$ICON_MOON</span></button></div></aside><div class=\"scrim\"></div>")
-    o.push_str("<div class=\"page\"><main id=\"content\" tabindex=\"-1\"><article><header>")
-    if !p.group.is_empty() {
-        o.push_str("<p class=\"eyebrow\">")
-        esc(mut o, p.group)
-        o.push_str("</p>")
-    }
-    o.push_str("<h1>")
-    esc(mut o, p.title)
-    o.push_str("</h1>")
-    if !p.description.is_empty() {
-        o.push_str("<p class=\"lead\">")
-        esc(mut o, p.description)
-        o.push_str("</p>")
-    }
-    o.push_str("<div class=\"actions\"><button class=\"btn copy-md\" type=\"button\" data-md=\"${base}${p.file}\"><span>Copy Markdown</span></button><a class=\"btn\" href=\"${base}${p.file}\">View Markdown</a></div>")
-    if !p.toc.is_empty() {
-        o.push_str("<details class=\"toc-mini\"><summary>$ICON_TOC On this page</summary>")
-        toc_list(mut o, p.toc)
-        o.push_str("</details>")
-    }
-    o.push_str("</header><div class=\"prose\">")
-    o.push_str(p.html)
+/// The full HTML of page `order[at]`.
+pub fn page_html(s: Site, order: [u64], at: u64, look: Look) -> str {
+    let p: view Page = s.pages[order[at]]
+    let o = std.bytes.Bytes.with_capacity(p.doc.html.len() + 16384)
+    head(mut o, s, p, look)
+    o.push_str("<body><a class=\"skip\" href=\"#content\">Skip to content</a>")
+    top_bar(mut o, s.cfg)
+    sidebar(mut o, s, p.slug)
+    o.push_str("<div class=\"page\"><main id=\"content\" tabindex=\"-1\"><article>")
+    page_head(mut o, s, p)
+    o.push_str(if p.layout is .Changelog { "<div class=\"prose log\">" } else { "<div class=\"prose\">" })
+    o.push_str(p.doc.html)
     o.push_str("</div><footer class=\"page-foot\">")
-    if !c.edit.is_empty() {
-        o.push_str("<a class=\"edit\" href=\"")
-        esc(mut o, "${c.edit}${p.file}")
-        o.push_str("\">")
-        o.push_str(if c.edit.contains("github.com/") { ICON_GITHUB } else { ICON_OUT })
-        o.push_str("Edit this page</a>")
-    }
-    o.push_str("<nav class=\"pager\">")
-    if at > 0 { pager(mut o, s, order[at - 1], base, "prev", "Previous page") }
-    if at + 1 < order.len() { pager(mut o, s, order[at + 1], base, "next", "Next page") }
+    if !s.cfg.edit.is_empty() { wrap(mut o, "<a class=\"quiet\" href=\"", "${s.cfg.edit}${p.file}", "\">Edit this page</a>") }
+    o.push_str("<nav class=\"pager\" aria-label=\"Pages\">")
+    if at > 0 { pager(mut o, s, order[at - 1], "prev", "Previous") }
+    if at + 1 < order.len() { pager(mut o, s, order[at + 1], "next", "Next") }
     o.push_str("</nav></footer></article></main><aside class=\"toc\">")
-    if !p.toc.is_empty() {
-        o.push_str("<p class=\"toc-title\">$ICON_TOC On this page</p>")
-        toc_list(mut o, p.toc)
+    if !p.doc.toc.is_empty() {
+        o.push_str("<p>${toc_title(p)}</p>")
+        toc_list(mut o, p.doc.toc)
     }
     o.push_str("</aside></div>")
-    if dev { o.push_str(LIVE) }
+    if look.dev { o.push_str(LIVE) }
     o.push_str("</body></html>\n")
     o.to_str() ?? ""
 }
 
+priv fn head(mut o: std.bytes.Bytes, s: Site, p: Page, look: Look) {
+    let base = s.cfg.base.clone()
+    let about = if p.description.is_empty() { s.cfg.description } else { p.description }
+    o.push_str("<!doctype html><html lang=\"en\" data-base=\"$base\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">")
+    wrap(mut o, "<title>", if p.title == s.cfg.title { p.title } else { "${p.title} · ${s.cfg.title}" }, "</title>")
+    wrap(mut o, "<meta property=\"og:title\" content=\"", p.title, "\"><meta property=\"og:type\" content=\"article\">")
+    if !about.is_empty() {
+        wrap(mut o, "<meta name=\"description\" content=\"", about, "\">")
+        wrap(mut o, "<meta property=\"og:description\" content=\"", about, "\">")
+    }
+    if !s.cfg.url.is_empty() { wrap(mut o, "<link rel=\"canonical\" href=\"", "${s.cfg.url}${page_url(base, p.slug)}", "\">") }
+    wrap(mut o, "<link rel=\"alternate\" type=\"text/markdown\" href=\"", "$base${p.file}", "\">")
+    if feed_path(s, p) is .Some(path) { wrap(mut o, "<link rel=\"alternate\" type=\"application/atom+xml\" href=\"", "$base$path", "\">") }
+    o.push_str("<link rel=\"stylesheet\" href=\"$base${look.css}\">")
+    for sheet in s.cfg.css { wrap(mut o, "<link rel=\"stylesheet\" href=\"", sheet, "\">") }
+    if !s.cfg.accent.is_empty() { wrap(mut o, "<style>:root{--accent:", s.cfg.accent, "}</style>") }
+    o.push_str(BOOT)
+    o.push_str("<script src=\"$base${look.js}\" defer></script></head>")
+}
+
+/// The bar on small screens, and the two buttons left when the sidebar is hidden.
+priv fn top_bar(mut o: std.bytes.Bytes, c: Config) {
+    let search = "<button class=\"icon\" type=\"button\" data-do=\"search\" aria-label=\"Search\">$ICON_SEARCH</button>"
+    o.push_str("<header class=\"bar\">")
+    brand(mut o, c)
+    o.push_str("$search<button class=\"icon\" type=\"button\" data-do=\"menu\" aria-label=\"Menu\" aria-expanded=\"false\">$ICON_MENU</button></header>")
+    o.push_str("<div class=\"float\"><button class=\"icon\" type=\"button\" data-do=\"side\" aria-label=\"Show sidebar\">$ICON_PANEL</button>$search</div>")
+}
+
+priv fn sidebar(mut o: std.bytes.Bytes, s: Site, slug: str) {
+    o.push_str("<aside class=\"side\"><div class=\"side-head\">")
+    brand(mut o, s.cfg)
+    o.push_str("<button class=\"icon\" type=\"button\" data-do=\"side\" aria-label=\"Hide sidebar\">$ICON_PANEL</button></div>")
+    o.push_str("<button class=\"search-box\" type=\"button\" data-do=\"search\">$ICON_SEARCH<span>Search</span><kbd>Ctrl K</kbd></button><nav class=\"tree\" aria-label=\"Docs\">")
+    nav_html(mut o, s.nav, s.cfg.base, slug)
+    o.push_str("</nav><div class=\"side-foot\">")
+    for l in s.cfg.links {
+        if l.href == s.cfg.base { continue }
+        wrap(mut o, "<a href=\"", l.href, "\">")
+        esc(mut o, l.label)
+        o.push_str("</a>")
+    }
+    if !s.cfg.repo.is_empty() {
+        wrap(mut o, "<a href=\"", s.cfg.repo, if s.cfg.repo.contains("github.com/") { "\">GitHub</a>" } else { "\">Source</a>" })
+    }
+    o.push_str("<button class=\"icon\" type=\"button\" data-do=\"theme\" aria-label=\"Toggle theme\">$ICON_THEME</button></div></aside><div class=\"scrim\" data-do=\"menu\"></div>")
+}
+
 priv fn brand(mut o: std.bytes.Bytes, c: Config) {
     o.push_str("<a class=\"brand\" href=\"${c.base}\">")
-    if !c.logo.is_empty() {
-        o.push_str("<img src=\"")
-        esc(mut o, c.logo)
-        o.push_str("\" alt=\"\">")
-    }
+    if !c.logo.is_empty() { wrap(mut o, "<img src=\"", c.logo, "\" alt=\"\">") }
     esc(mut o, c.title)
     o.push_str("</a>")
+}
+
+/// Appends the sidebar tree, marking page `slug` current and opening the folders around it.
+/// Named groups fold; the one holding the page starts open, or else the first.
+pub fn nav_html(mut o: std.bytes.Bytes, nav: [NavItem], base: str, slug: str) {
+    let named = nav.any { n => !n.group.is_empty() && n.is_page(slug) }
+    let at: u64 = 0
+    while at < nav.len() {
+        let end = at + 1
+        while end < nav.len() && nav[end].group == nav[at].group { end += 1 }
+        let items: [NavItem] = nav[at..end]
+        let group: view str = nav[at].group
+        if group.is_empty() {
+            nav_list(mut o, items, base, slug)
+        } else {
+            let open = holds(items, slug) || !named
+            named = named || open
+            wrap(mut o, if open { "<details class=\"sec\" open><summary>" } else { "<details class=\"sec\"><summary>" }, group, "</summary>")
+            nav_list(mut o, items, base, slug)
+            o.push_str("</details>")
+        }
+        at = end
+    }
+}
+
+/// One level of the tree: each item, with the deeper items after it folded inside.
+priv fn nav_list(mut o: std.bytes.Bytes, items: [NavItem], base: str, slug: str) {
+    o.push_str("<ul>")
+    let at: u64 = 0
+    while at < items.len() {
+        let end = at + 1
+        while end < items.len() && items[end].depth > items[at].depth { end += 1 }
+        let folder = end > at + 1
+        o.push_str(if !folder { "<li>" } else if holds(items[at..end], slug) { "<li><details open><summary>" } else { "<li><details><summary>" })
+        let n: view NavItem = items[at]
+        wrap(mut o, "<a href=\"", if n.href.is_empty() { page_url(base, n.slug) } else { n.href }, if n.is_page(slug) { "\" aria-current=\"page\">" } else { "\">" })
+        esc(mut o, n.label)
+        o.push_str("</a>")
+        if folder {
+            o.push_str("</summary>")
+            nav_list(mut o, items[at + 1..end], base, slug)
+            o.push_str("</details>")
+        }
+        o.push_str("</li>")
+        at = end
+    }
+    o.push_str("</ul>")
+}
+
+priv fn holds(items: [NavItem], slug: str) -> bool {
+    items.any { n => n.is_page(slug) }
+}
+
+/// The title block above the body, with the contents list small screens use.
+priv fn page_head(mut o: std.bytes.Bytes, s: Site, p: Page) {
+    o.push_str("<header>")
+    if !p.group.is_empty() { wrap(mut o, "<p class=\"eyebrow\">", p.group, "</p>") }
+    wrap(mut o, "<h1>", p.title, "</h1>")
+    if !p.description.is_empty() { wrap(mut o, "<p class=\"lead\">", p.description, "</p>") }
+    let twin = "${s.cfg.base}${p.file}"
+    wrap(mut o, "<div class=\"actions\"><button class=\"quiet\" type=\"button\" data-do=\"copy-page\" data-md=\"", twin, "\">Copy Markdown</button>")
+    wrap(mut o, "<a class=\"quiet\" href=\"", twin, "\">View Markdown</a>")
+    if feed_path(s, p) is .Some(path) { wrap(mut o, "<a class=\"quiet\" href=\"", "${s.cfg.base}$path", "\">Atom feed</a>") }
+    o.push_str("</div>")
+    if !p.doc.toc.is_empty() {
+        o.push_str("<details class=\"toc-mini\"><summary>${toc_title(p)}</summary>")
+        toc_list(mut o, p.doc.toc)
+        o.push_str("</details>")
+    }
+    o.push_str("</header>")
+}
+
+priv fn toc_title(p: Page) -> str {
+    if p.layout is .Changelog { "Releases" } else { "On this page" }
 }
 
 priv fn toc_list(mut o: std.bytes.Bytes, toc: [Toc]) {
     o.push_str("<ul>")
     for t in toc {
-        o.push_str(if t.level == 3 { "<li class=\"d3\"><a href=\"#" } else { "<li><a href=\"#" })
-        esc(mut o, t.id)
-        o.push_str("\">")
+        wrap(mut o, if t.level == 3 { "<li class=\"d3\"><a href=\"#" } else { "<li><a href=\"#" }, t.id, "\">")
         esc(mut o, t.text)
         o.push_str("</a></li>")
     }
     o.push_str("</ul>")
 }
 
-/// Reloads the page when `bloodline dev` rebuilds.
-priv const LIVE: str = r#"<script>(()=>{let r;setInterval(async()=>{try{const t=await(await fetch('/_bl/rev')).text();if(r&&t!=r)location.reload();r=t}catch(e){}},400)})()</script>"#
-
-priv fn pager(mut o: std.bytes.Bytes, s: Site, i: u64, base: str, cls: str, word: str) {
-    o.push_str("<a class=\"$cls\" href=\"")
-    esc(mut o, page_url(base, s.pages[i].slug))
-    o.push_str("\"><b>")
-    esc(mut o, s.pages[i].title)
-    o.push_str("</b><small>$word</small></a>")
+priv fn pager(mut o: std.bytes.Bytes, s: Site, i: u64, class: str, word: str) {
+    wrap(mut o, "<a class=\"$class\" href=\"", page_url(s.cfg.base, s.pages[i].slug), "\">")
+    wrap(mut o, "<small>$word</small><b>", s.pages[i].title, "</b></a>")
 }

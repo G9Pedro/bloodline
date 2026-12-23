@@ -1,0 +1,108 @@
+namespace bloodline
+
+// Text and HTML helpers the other files share.
+
+/// Appends `s` to `o` with `& < > "` escaped for HTML text and attributes.
+pub fn esc(mut o: std.bytes.Bytes, s: [u8]) {
+    let from: u64 = 0
+    for i in 0..s.len() {
+        let safe = match s[i] {
+            '&' => "&amp;",
+            '<' => "&lt;",
+            '>' => "&gt;",
+            '"' => "&quot;",
+            _ => continue,
+        }
+        o.push_bytes(s[from..i])
+        o.push_str(safe)
+        from = i + 1
+    }
+    o.push_bytes(s[from..])
+}
+
+/// Appends `s`, escaped, between the markup `open` and `close`.
+pub fn wrap(mut o: std.bytes.Bytes, open: str, s: [u8], close: str) {
+    o.push_str(open)
+    esc(mut o, s)
+    o.push_str(close)
+}
+
+/// Appends `s` as a JSON string.
+pub fn json_str(mut o: std.bytes.Bytes, s: str) {
+    std.json.push_str_with(mut o, s, std.json.PutStrOptions {})
+}
+
+/// A URL-safe id for heading text: lowercase words joined by `-`.
+pub fn slugify(s: [u8]) -> str {
+    let o = std.bytes.Bytes.with_capacity(s.len())
+    let gap = false
+    for b in s {
+        let c = std.text.ascii_lower(b)
+        if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c >= 128 {
+            if gap && o.len() > 0 { o.push_byte('-') }
+            gap = false
+            o.push_byte(c)
+        } else if c == ' ' || c == '-' || c == '_' || c == '.' || c == '/' {
+            gap = true
+        }
+    }
+    o.to_str() ?? ""
+}
+
+/// `s` with runs of whitespace folded to one space and the ends trimmed.
+pub fn squash(s: [u8]) -> str {
+    let o = std.bytes.Bytes.with_capacity(s.len())
+    let gap = false
+    for c in s {
+        if c == ' ' || c == '\n' || c == '\t' || c == '\r' {
+            gap = o.len() > 0
+        } else {
+            if gap { o.push_byte(' ') }
+            gap = false
+            o.push_byte(c)
+        }
+    }
+    o.to_str() ?? ""
+}
+
+/// `src` with each line trimmed and blank and `//` lines dropped; `join` goes between lines.
+pub fn squeeze(src: str, join: str) -> str {
+    let o = std.bytes.Bytes.with_capacity(src.len())
+    for row in src.lines_views() {
+        let t: view str = row.trim_view()
+        if t.is_empty() || t.starts_with("//") { continue }
+        if o.len() > 0 { o.push_str(join) }
+        o.push_str(t)
+    }
+    o.to_str() ?? ""
+}
+
+/// The bounds of the line that starts at `at`: its end, and where the next line starts.
+pub fn line_span(s: str, at: u64) -> (u64, u64) {
+    let end = s.find_from("\n", at) ?? s.len()
+    (end, if end < s.len() { end + 1 } else { end })
+}
+
+/// How many spaces `s` starts with.
+pub fn indent_of(s: str) -> u64 {
+    let n: u64 = 0
+    while n < s.len() && s.byte(n) == ' ' { n += 1 }
+    n
+}
+
+/// True for `https:`, `mailto:` and other links with a scheme.
+pub fn has_scheme(href: str) -> bool {
+    let colon = href.find(":") ?? href.len()
+    colon < (href.find("/") ?? href.len())
+}
+
+/// The URL of page `slug` under `base`.
+pub fn page_url(base: str, slug: str) -> str {
+    if slug.is_empty() { base.clone() } else { "$base$slug/" }
+}
+
+/// The slug of a Markdown path: `a/b.md` is `a/b`, `a/index.md` is `a`.
+pub fn slug_of(path: str) -> str {
+    let slug = path.strip_suffix(".md") ?? path.clone()
+    if slug == "index" { "" } else { slug.strip_suffix("/index") ?? slug }
+}

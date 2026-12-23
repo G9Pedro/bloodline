@@ -1,0 +1,261 @@
+namespace bloodline
+
+// The page scripts. Everything here is an extra: pages work without it.
+
+/// Sets the theme, the sidebar state and the `js` class before first paint.
+pub const BOOT: str = r#"<script>(()=>{const h=document.documentElement,c=h.classList;c.add('js');let t,s;try{t=localStorage.getItem('bl-theme');s=localStorage.getItem('bl-side')}catch{}h.dataset.theme=t||(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark');if(s=='off')c.add('side-off')})()</script>"#
+
+/// Reloads the page when `bloodline dev` rebuilds.
+pub const LIVE: str = r#"<script>(()=>{let seen;setInterval(async()=>{try{const rev=await(await fetch('/_bl/rev')).text();if(seen&&rev!=seen)location.reload();seen=rev}catch{}},400)})()</script>"#
+
+/// The page script. Lines starting with `//` are dropped from the build.
+pub const JS: str = r#"
+(() => {
+const d = document, root = d.documentElement, base = root.dataset.base;
+const $ = (s, e = d) => e.querySelector(s), $$ = (s, e = d) => [...e.querySelectorAll(s)];
+const save = (k, v) => { try { localStorage.setItem(k, v) } catch {} };
+const icon = (name, path) => `<svg class="ic ${name}" viewBox="0 0 24 24"><path d="${path}"/></svg>`;
+const html = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+
+// Contents: one thread runs through the headings, bending where they nest. The part in view
+// is lit with tapered ends; the part above it stays faintly warm.
+let links = [], heads = [], spans = [], paths = {}, frame;
+function thread() {
+const list = $('.toc ul');
+spans = [];
+if (!list?.offsetHeight) return;
+const probe = d.createElementNS('http://www.w3.org/2000/svg', 'path');
+const length = () => { probe.setAttribute('d', line); return probe.getTotalLength() };
+let line = '', x, y;
+for (const a of links) {
+const left = a.parentNode.className ? 12.5 : .5, top = a.offsetTop + 7, end = a.offsetTop + a.offsetHeight - 7, mid = (y + top) / 2;
+line += !line ? `M${left} ${top}` : left == x ? `V${top}` : `C${x} ${mid} ${left} ${mid} ${left} ${top}`;
+const from = length();
+line += `V${end}`;
+spans.push([from, length()]);
+x = left; y = end;
+}
+$('svg', list)?.remove();
+list.insertAdjacentHTML('beforeend', '<svg aria-hidden="true">' + ['thread', 'read', 'tail', 'core'].map(c => `<path class="${c}" d="${line}"/>`).join('') + '</svg>');
+paths = Object.fromEntries($$('path', list).map(p => [p.getAttribute('class'), p]));
+}
+function light(path, from, to) {
+path.style.strokeDasharray = `${Math.max(0, to - from)} 9999`;
+path.style.strokeDashoffset = -from;
+}
+function spy() {
+if (!links.length) return;
+const tops = heads.map(h => h ? h.getBoundingClientRect().top : 1e9);
+const end = $('.prose').getBoundingClientRect().bottom;
+let first = -1, last = -1;
+tops.forEach((top, i) => { if (top < innerHeight - 40 && (tops[i + 1] ?? end) > 72) { if (first < 0) first = i; last = i } });
+links.forEach((a, i) => a.classList.toggle('on', first >= 0 && i >= first && i <= last));
+if (!spans.length) return;
+const none = first < 0, past = none && tops[0] < 0;
+for (const c of ['tail', 'core']) paths[c].classList.toggle('off', none);
+if (none) return light(paths.read, 0, past ? spans.at(-1)[1] : 0);
+const from = spans[first][0], to = spans[last][1];
+light(paths.read, 0, from);
+light(paths.tail, from, to);
+light(paths.core, from + 4, to - 4);
+}
+addEventListener('scroll', () => { frame ??= requestAnimationFrame(() => { frame = null; spy() }) }, { passive: true });
+addEventListener('resize', () => { thread(); spy() });
+
+// Sets up a page: at load, and again after each swap.
+function enhance() {
+for (const f of $$('figure.code')) f.insertAdjacentHTML('beforeend', '<button class="copy" type="button" data-do="copy" aria-label="Copy code">' + icon('no', 'M9 9h11v11H9zM5 15H4V4h11v1') + icon('yes', 'm5 12 5 5L20 7') + '</button>');
+for (const t of $$('.tabs')) tab(t, 0);
+for (const f of $$('.filter')) $('input', f).oninput = e => {
+const q = e.target.value.toLowerCase().trim();
+for (const row of $$('tbody tr,li', f)) row.hidden = !row.textContent.toLowerCase().includes(q);
+};
+links = $$('.toc a');
+heads = links.map(a => d.getElementById(decodeURIComponent(a.hash.slice(1))));
+thread();
+}
+function tab(t, n) {
+$$('[role=tab]', t).forEach((b, i) => b.setAttribute('aria-selected', i == n));
+$$(':scope>figure', t).forEach((f, i) => f.hidden = i != n);
+}
+function drawer(on) {
+root.classList.toggle('nav-open', on);
+$('.bar [data-do=menu]').setAttribute('aria-expanded', on);
+}
+
+// Sidebar: marks the page at `path`, opens the folders around it and brings it into view.
+function mark(path, first) {
+let here;
+for (const a of $$('.tree a')) {
+const on = a.pathname == path && a.origin == location.origin;
+if (on) { a.setAttribute('aria-current', 'page'); here = a } else a.removeAttribute('aria-current');
+}
+if (!here) return;
+for (let e = here.closest('details'); e; e = e.parentElement.closest('details')) e.open = true;
+const tree = $('.tree'), a = here.getBoundingClientRect(), t = tree.getBoundingClientRect();
+if (a.top < t.top + 16 || a.bottom > t.bottom - 32) tree.scrollTop += a.top - t.top - t.height / (first ? 2 : 3);
+}
+
+// Links between pages fetch the next one, ahead of the click when they can, and swap it in.
+// Anything unexpected falls back to a normal page load.
+const cache = new Map();
+const sheet = $('link[rel=stylesheet]').getAttribute('href');
+let here = location.pathname, want;
+const inside = a => a && a.origin == location.origin && a.pathname.startsWith(base) && a.pathname.endsWith('/') && !a.search && !a.target;
+function get(path) {
+if (!cache.has(path)) {
+const page = fetch(path).then(r => {
+if (!r.ok || r.redirected || !r.headers.get('content-type')?.startsWith('text/html')) throw 0;
+return r.text();
+});
+cache.set(path, page);
+page.catch(() => cache.delete(path));
+}
+return cache.get(path);
+}
+async function go(url, back, y) {
+want = url.href;
+const leave = () => { location.href = url.href };
+let next;
+try { next = new DOMParser().parseFromString(await get(url.pathname), 'text/html') } catch { return leave() }
+if (want != url.href) return;
+if (next.documentElement.dataset.base != base || $('link[rel=stylesheet]', next)?.getAttribute('href') != sheet) return leave();
+if (!back) { remember(); history.pushState(null, '', url.href) }
+here = url.pathname;
+d.title = next.title;
+const meta = 'link[rel=canonical],link[rel=alternate],meta[name=description],meta[property]';
+for (const e of $$(meta, d.head)) e.remove();
+d.head.append(...$$(meta, next.head));
+$('.page').replaceWith($('.page', next));
+drawer(false);
+mark(here);
+enhance();
+const target = url.hash && d.getElementById(decodeURIComponent(url.hash.slice(1)));
+if (back) scrollTo(0, y || 0); else if (target) target.scrollIntoView(); else scrollTo(0, 0);
+spy();
+$('#content').focus({ preventScroll: true });
+}
+const remember = () => history.replaceState({ y: scrollY }, '');
+history.scrollRestoration = 'manual';
+addEventListener('scrollend', remember);
+addEventListener('pagehide', remember);
+addEventListener('popstate', e => {
+if (location.pathname != here) go(new URL(location.href), true, e.state?.y);
+else if (e.state) scrollTo(0, e.state.y);
+});
+for (const type of ['pointerover', 'touchstart', 'focusin']) d.addEventListener(type, e => {
+const a = e.target.closest?.('a');
+if (inside(a) && a.pathname != here) get(a.pathname).catch(() => {});
+}, { passive: true });
+
+async function copy(text, button, done) {
+await navigator.clipboard.writeText(text);
+const undo = done();
+setTimeout(undo, 1200);
+}
+const actions = {
+search: () => openSearch(),
+menu: () => drawer(!root.classList.contains('nav-open')),
+side: () => save('bl-side', root.classList.toggle('side-off') ? 'off' : 'on'),
+theme: () => save('bl-theme', root.dataset.theme = root.dataset.theme == 'light' ? 'dark' : 'light'),
+copy: b => copy($('pre', b.parentNode).textContent, b, () => { b.classList.add('ok'); return () => b.classList.remove('ok') }),
+'copy-page': async b => copy(await (await fetch(b.dataset.md)).text(), b, () => { const was = b.textContent; b.textContent = 'Copied'; return () => { b.textContent = was } }),
+};
+d.addEventListener('click', e => {
+const act = e.target.closest('[data-do]');
+if (act) return actions[act.dataset.do](act);
+const t = e.target.closest('[role=tab]');
+if (t) return tab(t.closest('.tabs'), $$('[role=tab]', t.parentNode).indexOf(t));
+const a = e.target.closest('a');
+if (!inside(a) || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+if (a.pathname == here) {
+if (!a.hash) { e.preventDefault(); drawer(false); scrollTo(0, 0) }
+return;
+}
+e.preventDefault();
+if (a.closest('.tree')) mark(a.pathname);
+go(new URL(a.href));
+});
+
+// Search. The rules match `search.blood`.
+let index, dialog, input, results, picked = 0;
+const load = () => index ??= fetch(base + 'search.json').then(r => r.json()).then(pages => pages.map(p => ({
+url: p.u, title: p.t, low: p.t.toLowerCase(),
+parts: p.s.map(([id, head, text]) => ({ id, head, text, lowHead: head.toLowerCase(), lowText: text.toLowerCase() })),
+}))).catch(e => { index = null; throw e });
+function rank(pages, words) {
+const found = [];
+for (const p of pages) {
+const titled = words.every(w => p.low.includes(w)), hits = [];
+for (const s of p.parts) {
+const points = words.map(w => s.lowHead.includes(w) ? 6 : p.low.includes(w) ? 3 : s.lowText.includes(w) ? 1 : 0);
+if (points.includes(0) || titled && !points.includes(6)) continue;
+hits.push([points.reduce((a, b) => a + b), s]);
+}
+hits.sort((a, b) => b[0] - a[0]);
+if (titled || hits.length) found.push([(titled ? 20 : 0) + (hits[0]?.[0] || 0), p, hits.slice(0, 3)]);
+}
+return found.sort((a, b) => b[0] - a[0]).slice(0, 12);
+}
+function glow(text, words) {
+const any = words.map(w => html(w).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+return html(text).replace(new RegExp(`(${any})(?![^&;]*;)`, 'gi'), '<mark>$1</mark>');
+}
+function excerpt(s, words) {
+const at = Math.min(...words.map(w => s.lowText.indexOf(w)).filter(i => i >= 0)), from = Math.max(0, at - 30);
+return (from ? '…' : '') + s.text.slice(from, from + 120);
+}
+async function find() {
+const query = input.value, words = query.toLowerCase().split(/\s+/).filter(Boolean);
+if (!words.length) return results.replaceChildren();
+let pages;
+try { pages = await load() } catch { results.innerHTML = '<li class="empty">Search could not load</li>'; return }
+if (query != input.value) return;
+results.innerHTML = rank(pages, words).map(([, p, hits]) => `<li><a href="${html(p.url)}">${glow(p.title, words)}</a></li>` + hits.map(([, s]) => {
+const inHead = !s.lowText || words.some(w => s.lowHead.includes(w)) || !words.some(w => s.lowText.includes(w));
+return `<li class="sub"><a href="${html(p.url)}${s.id && '#' + html(s.id)}">${glow(inHead ? s.head : excerpt(s, words), words)}</a></li>`;
+}).join('')).join('') || '<li class="empty">No results</li>';
+pick(0);
+}
+function pick(n) {
+const all = $$('a', results);
+if (!all.length) return;
+picked = (n + all.length) % all.length;
+all.forEach((a, i) => a.classList.toggle('on', i == picked));
+all[picked].scrollIntoView({ block: 'nearest' });
+}
+function openSearch() {
+if (!dialog) {
+dialog = d.createElement('dialog');
+dialog.className = 'search';
+dialog.innerHTML = '<div class="find">' + $('.search-box .ic').outerHTML + '<input placeholder="Search" aria-label="Search docs" autocomplete="off" spellcheck="false"><kbd>Esc</kbd></div><ul></ul>';
+d.body.append(dialog);
+input = $('input', dialog);
+results = $('ul', dialog);
+input.oninput = find;
+input.onkeydown = e => {
+const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+if (step) { e.preventDefault(); pick(picked + step) }
+if (e.key == 'Enter') { e.preventDefault(); $('a.on', results)?.click() }
+};
+results.onpointermove = e => { const a = e.target.closest('a'); if (a && !a.classList.contains('on')) pick($$('a', results).indexOf(a)) };
+dialog.onclick = e => { if (e.target == dialog || e.target.closest('a,kbd')) dialog.close() };
+}
+drawer(false);
+dialog.showModal();
+input.select();
+load().catch(() => {});
+}
+d.addEventListener('keydown', e => {
+const typing = /INPUT|TEXTAREA/.test(d.activeElement.tagName);
+if (e.key == 'k' && (e.metaKey || e.ctrlKey) || e.key == '/' && !typing) { e.preventDefault(); openSearch() }
+else if (e.key == 'Escape') drawer(false);
+});
+
+if (/Mac|iP/.test(navigator.platform)) $('.search-box kbd').textContent = '⌘K';
+enhance();
+mark(here, true);
+if (history.state?.y) scrollTo(0, history.state.y);
+spy();
+})();
+"#

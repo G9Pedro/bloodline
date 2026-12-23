@@ -1,14 +1,57 @@
 namespace bloodline
 
-// Code fences: the info string and build-time syntax highlighting.
+// Code fences: finding them, reading their info string, and highlighting at build time.
 
-/// What a fence's info string says: ```` ```lang title="a.blood" label=Marrow src=x#L1-L9 {2,4-6} ````.
+/// Where a line stands relative to code fences.
+@derive(Copy)
+pub enum FenceLine {
+    Outside,
+    Opens,
+    Inside,
+    Closes,
+}
+
+/// Follows code fences through a document, one line at a time.
+@derive(Copy)
+pub struct FenceScan {
+    priv mark: u8 = 0
+    priv run: u64 = 0
+}
+
+/// Reads the next line. An opening fence longer than the one inside it wins, as in CommonMark.
+pub fn FenceScan.next(mut f: FenceScan, line: str) -> FenceLine {
+    let info = fence_info(line)
+    if f.run == 0 {
+        let .Some(at) = info else { return .Outside }
+        f.mark = line.byte(at - 1)
+        f.run = at - indent_of(line)
+        return .Opens
+    }
+    if info is .Some(at) && line.byte(at - 1) == f.mark && at - indent_of(line) >= f.run && line[at..].trim_view().is_empty() {
+        f.run = 0
+        return .Closes
+    }
+    .Inside
+}
+
+/// Where the info string starts when `line` could open a fence.
+pub fn fence_info(line: str) -> Option<u64> {
+    let from = indent_of(line)
+    if from > 3 || from >= line.len() { return .None }
+    let mark = line.byte(from)
+    if mark != '`' && mark != '~' { return .None }
+    let at = from
+    while at < line.len() && line.byte(at) == mark { at += 1 }
+    if at - from < 3 || mark == '`' && line[at..].contains("`") { .None } else { .Some(at) }
+}
+
+/// A fence's info string: ```` ```lang title="a.blood" label=Marrow src=x#L1-L9 {2,4-6} ````.
 pub struct Fence {
     pub lang: str = ""
     pub title: str = ""
     pub label: str = ""
     pub src: str = ""
-    /// Highlighted lines, 1-based.
+    /// Marked lines, 1-based.
     pub lines: Vec<u64> = []
 }
 
@@ -18,38 +61,33 @@ pub fn parse_info(info: str) -> Fence {
     let n = info.len()
     let i: u64 = 0
     while i < n {
-        while i < n && info.byte(i) == ' ' { i += 1 }
-        if i >= n { break }
-        if info.byte(i) == '{' {
-            let e = info.find_from("}", i) ?? n
-            parse_lines(info[i + 1..e], mut f.lines)
-            i = e + 1
+        if info.byte(i) == ' ' {
+            i += 1
             continue
         }
-        let st = i
+        if info.byte(i) == '{' {
+            let end = info.find_from("}", i) ?? n
+            parse_lines(info[i + 1..end], mut f.lines)
+            i = end + 1
+            continue
+        }
+        let start = i
         while i < n && info.byte(i) != ' ' && info.byte(i) != '=' { i += 1 }
-        let key = info[st..i].clone()
-        if i < n && info.byte(i) == '=' {
-            i += 1
-            let val: str = ""
-            if i < n && info.byte(i) == '"' {
-                let e = info.find_from("\"", i + 1) ?? n
-                val = info[i + 1..e].clone()
-                i = e + 1
-            } else {
-                let vs = i
-                while i < n && info.byte(i) != ' ' { i += 1 }
-                val = info[vs..i].clone()
-            }
-            if key == "title" || key == "file" {
-                f.title = val
-            } else if key == "label" {
-                f.label = val
-            } else if key == "src" {
-                f.src = val
-            }
-        } else if f.lang.is_empty() {
-            f.lang = key
+        let key: view str = info[start..i]
+        if i == n || info.byte(i) == ' ' {
+            if f.lang.is_empty() { f.lang = key.to_owned() }
+            continue
+        }
+        let quoted = i + 1 < n && info.byte(i + 1) == '"'
+        let from = if quoted { i + 2 } else { i + 1 }
+        let to = info.find_from(if quoted { "\"" } else { " " }, from) ?? n
+        let value = info[from..to].clone()
+        i = to + 1
+        match key {
+            "title" => { f.title = value }
+            "label" => { f.label = value }
+            "src" => { f.src = value }
+            _ => {}
         }
     }
     f
@@ -57,11 +95,10 @@ pub fn parse_info(info: str) -> Fence {
 
 /// Reads `1,3-5` into line numbers.
 priv fn parse_lines(s: str, mut out: Vec<u64>) {
-    for part in s.split(",") {
-        let p = part.trim()
-        let dash = p.find("-") ?? p.len()
-        let a = std.num.parse_u64(p[..dash].trim()) ?? 0
-        let b = if dash < p.len() { std.num.parse_u64(p[dash + 1..].trim()) ?? a } else { a }
+    for part in s.split_views(",") {
+        let ends = part.split_once("-") ?? std.text.Pair { before: part.to_owned(), after: part.to_owned() }
+        let a = std.num.parse_u64(ends.before.trim_view()) ?? 0
+        let b = std.num.parse_u64(ends.after.trim_view()) ?? 0
         if a > 0 && b >= a && b - a < 10000 {
             for k in a..=b { out.push(k) }
         }
@@ -70,31 +107,24 @@ priv fn parse_lines(s: str, mut out: Vec<u64>) {
 
 /// The `syntax` lexer for a fence language. Languages it lacks borrow a close cousin.
 pub fn lexer_name(lang: str) -> str {
-    let l = lang.trim()
-    if l == "java" || l == "kotlin" || l == "kt" || l == "groovy" || l == "gradle" || l == "scala" || l == "cs" || l == "csharp" || l == "swift" || l == "go" || l == "dart" {
-        return "ts"
+    match lang {
+        "java" | "kotlin" | "kt" | "groovy" | "gradle" | "scala" | "cs" | "csharp" | "swift" | "go" | "dart" => "ts",
+        "glsl" | "hlsl" | "wgsl" | "vert" | "frag" | "metal" => "c",
+        "toml" | "yaml" | "yml" | "ini" | "properties" | "env" | "dotenv" | "mcfunction" => "sh",
+        _ => lang.clone(),
     }
-    if l == "glsl" || l == "hlsl" || l == "wgsl" || l == "vert" || l == "frag" || l == "metal" {
-        return "c"
-    }
-    if l == "toml" || l == "yaml" || l == "yml" || l == "ini" || l == "properties" || l == "env" || l == "dotenv" || l == "mcfunction" {
-        return "sh"
-    }
-    l.clone()
 }
 
 /// The CSS class for a token tone, or "" for text that needs no span.
-pub fn tone_class(t: syntax.Tone) -> str {
+priv fn tone_class(t: syntax.Tone) -> str {
     match t {
         .Keyword => "k",
         .StringLit => "s",
         .Comment => "c",
-        .Number => "n",
-        .Constant => "n",
+        .Number | .Constant => "n",
         .Type => "t",
         .Function => "f",
         .Property => "p",
-        .Operator => "o",
         .Addition => "a",
         .Deletion => "d",
         .Info => "i",
@@ -102,44 +132,34 @@ pub fn tone_class(t: syntax.Tone) -> str {
     }
 }
 
-priv fn has_line(lines: [u64], n: u64) -> bool {
-    for l in lines {
-        if l == n { return true }
-    }
-    false
-}
-
-/// Appends `code` to `o` as highlighted HTML. Lines in `marks` are wrapped in `<span class="hl">`.
+/// Appends `code` as highlighted HTML. Lines in `marks` are wrapped in `<span class="hl">`.
 pub fn highlight(mut o: std.bytes.Bytes, lang: str, code: str, marks: [u64]) {
-    let lx = syntax.start(lexer_name(lang))
+    let lexer = syntax.start(lexer_name(lang))
     let spans: Vec<syntax.Span> = []
-    let n = code.len()
     let at: u64 = 0
-    let ln: u64 = 1
+    let number: u64 = 1
     loop {
-        let end = code.find_from("\n", at) ?? n
+        let end = code.find_from("\n", at) ?? code.len()
         let line: view str = code[at..end]
-        let mark = has_line(marks, ln)
-        if mark { o.push_str("<span class=\"hl\">") }
-        syntax.lex_line(mut lx, line, mut spans)
+        let marked = marks.any { m => m == number }
+        if marked { o.push_str("<span class=\"hl\">") }
+        syntax.lex_line(mut lexer, line, mut spans)
         let open: str = ""
-        for sp in spans {
-            let cls = tone_class(sp.tone)
-            if cls != open {
+        for span in spans {
+            let class = tone_class(span.tone)
+            if class != open {
                 if !open.is_empty() { o.push_str("</span>") }
-                if !cls.is_empty() { o.push_str("<span class=\"$cls\">") }
-                open = cls
+                if !class.is_empty() { o.push_str("<span class=\"$class\">") }
+                open = class
             }
-            esc(mut o, line[sp.start..sp.end])
+            esc(mut o, line[span.start..span.end])
         }
         if !open.is_empty() { o.push_str("</span>") }
-        if mark {
-            o.push_str("</span>")
-        } else if end < n {
-            o.push_byte('\n')
-        }
-        if end >= n { break }
+        if marked { o.push_str("</span>") }
+        if end == code.len() { break }
+        // A marked line is a block, so it ends its own line.
+        if !marked { o.push_byte('\n') }
         at = end + 1
-        ln += 1
+        number += 1
     }
 }

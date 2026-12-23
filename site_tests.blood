@@ -19,6 +19,8 @@ link: Home | /
 - [API](https://example.com/api)
 """
 
+const HOME: str = "---\ntitle: Welcome\n---\n\nStart with [Install](start/install.md).\n\n![logo](logo.png)\n"
+
 const INSTALL: str = """
 ---
 title: Install
@@ -36,6 +38,10 @@ Run it. See [Windows](windows.md#path) and [home](../index.md).
 ```
 """
 
+const WINDOWS: str = "# Windows\n\nNo summary here.\n\n## PATH {#path}\n\nAdd it. [Broken](missing.md) and [bad anchor](install.md#nope).\n"
+
+const CHANGES: str = "---\ntitle: Changelog\nlayout: changelog\n---\n\n## 2026-02-10 Tabs & more\n\nNew.\n\n## 2026-01-31 First\n\nOld.\n"
+
 const MAIN_JAVA: str = """
 class Main {
     void a() {}
@@ -46,12 +52,48 @@ class Main {
 }
 """
 
+/// The pages above as a site, with no file system.
+priv fn mem_site() -> Site {
+    let s = new_site("site/docs", SETTINGS)
+    s.assets.push("logo.png")
+    for (file, src) in [("index.md", HOME), ("start/install.md", INSTALL), ("start/windows.md", WINDOWS)] {
+        add_page(mut s, file, split_front(src))
+    }
+    s
+}
+
+/// The same pages as files.
+priv fn write_fixture() needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("site/docs/start")?
+    std.sys.Fs.make_dir_all("site/code")?
+    std.sys.write_text("site/docs/bloodline.md", SETTINGS)?
+    std.sys.write_text("site/docs/index.md", HOME)?
+    std.sys.write_text("site/docs/start/install.md", INSTALL)?
+    std.sys.write_text("site/docs/start/windows.md", WINDOWS)?
+    std.sys.write_text("site/docs/logo.png", "png")?
+    std.sys.write_text("site/docs/_draft.md", "# Draft\n")?
+    std.sys.write_text("site/code/Main.java", MAIN_JAVA)?
+}
+
+test "frontmatter splits off and keeps the body line" {
+    let f = split_front("---\ntitle: Hello\ndescription: \"A page\"\n---\n# Body\n")
+    assert f.get("title") == "Hello"
+    assert f.get("description") == "A page"
+    assert f.get("nope") == ""
+    assert f.body == "# Body\n"
+    assert f.line == 5
+    let bare = split_front("# Title\n")
+    assert bare.meta.is_empty() && bare.line == 1
+}
+
 test "settings: frontmatter and sidebar" {
-    let (c, nav) = parse_config(SETTINGS)
+    let front = split_front(SETTINGS)
+    let c = parse_config(front)
     assert c.title == "Marrow"
     assert c.base == "/docs/"
     assert c.url == "https://marrowmc.com"
     assert c.links.len() == 1 && c.links[0].href == "/"
+    let nav = parse_nav(front)
     assert nav.len() == 4
     assert nav[0].slug == "" && nav[0].group == ""
     assert nav[1].slug == "start/install" && nav[1].group == "Start" && nav[1].depth == 0
@@ -68,15 +110,25 @@ test "includes: lines, regions, dedent" {
     assert (try pick(MAIN_JAVA, "nope")).is_err()
 }
 
-test "sidebar html marks the current page and opens its folder" {
-    let (c, nav) = parse_config(SETTINGS)
+test "a fence shown inside a longer fence is not an include" {
+    provide { std.sys.MemFs } {
+        let issues: Vec<Issue> = []
+        let deps: Vec<str> = []
+        let src = "````md\n```java src=Main.java\n```\n````\n"
+        assert expand_includes(split_front(src), "site/code", "a.md", mut issues, mut deps) == src
+        assert issues.is_empty() && deps.is_empty()
+    }
+}
+
+test "the sidebar marks the current page and opens its folder" {
+    let front = split_front(SETTINGS)
     let o = std.bytes.Bytes.new()
-    nav_html(mut o, nav, c.base, "start/windows")
+    nav_html(mut o, parse_nav(front), "/docs/", "start/windows")
     let h = o.to_str()?
-    assert h.contains("<details open><summary><a href=\"/docs/start/install/\">Install</a></summary><ul><li><a href=\"/docs/start/windows/\" aria-current=\"page\">Windows</a></li>")
-    assert h.contains("<details class=\"sec\" open><summary>Start</summary><ul>")
-    assert h.contains("<a href=\"https://example.com/api\">API</a>")
     assert h.starts_with("<ul><li><a href=\"/docs/\">Welcome</a></li></ul>")
+    assert h.contains("<details class=\"sec\" open><summary>Start</summary><ul>")
+    assert h.contains("<details open><summary><a href=\"/docs/start/install/\">Install</a></summary><ul><li><a href=\"/docs/start/windows/\" aria-current=\"page\">Windows</a></li>")
+    assert h.contains("<a href=\"https://example.com/api\">API</a>")
     assert h.ends_with("</ul></details>")
 }
 
@@ -87,48 +139,22 @@ test "hash names are stable hex" {
     assert a != hash_hex("body{ }")
 }
 
-test "content types" {
-    assert content_type("a/index.html") == "text/html; charset=utf-8"
-    assert content_type("guide.md") == "text/markdown; charset=utf-8"
-    assert content_type("img/x.webp") == "image/webp"
-    assert content_type("v1.2/README") == "application/octet-stream"
-}
-
-test "squeeze trims lines" {
-    assert squeeze("  a{}\n\n   b{} \n", "") == "a{}b{}"
+test "squeeze trims lines and drops notes" {
+    assert squeeze("  a{}\n\n // note\n   b{} \n", "") == "a{}b{}"
     assert squeeze("x\n  y\n", "\n") == "x\ny"
 }
 
-priv fn fixture() needs { std.sys.Fs } fails { std.sys.IoError } {
-    std.sys.Fs.make_dir_all("site/docs/start")?
-    std.sys.Fs.make_dir_all("site/code")?
-    std.sys.write_text("site/docs/bloodline.md", SETTINGS)?
-    std.sys.write_text("site/docs/index.md", HOME)?
-    std.sys.write_text("site/docs/start/install.md", INSTALL)?
-    std.sys.write_text("site/docs/start/windows.md", WINDOWS)?
-    std.sys.write_text("site/docs/logo.png", "png")?
-    std.sys.write_text("site/docs/_draft.md", "# Draft\n")?
-    std.sys.write_text("site/code/Main.java", MAIN_JAVA)?
-}
-
-const HOME: str = "---\ntitle: Welcome\n---\n\nStart with [Install](start/install.md).\n\n![logo](logo.png)\n"
-const WINDOWS: str = "# Windows\n\nNo summary here.\n\n## PATH {#path}\n\nAdd it. [Broken](missing.md) and [bad anchor](install.md#nope).\n"
-
-priv fn mem_site() -> Site {
-    let s = new_site("site/docs", SETTINGS)
-    s.assets.push("logo.png")
-    for (file, src) in [("index.md", HOME), ("start/install.md", INSTALL), ("start/windows.md", WINDOWS)] {
-        let f = split_front(src)
-        add_page(mut s, file, f.meta, f.body, f.line)
+test "every stylesheet line can be joined to the next" {
+    for row in CSS.lines_views() {
+        let r: view str = row.trim_view()
+        assert r.is_empty() || r.starts_with("//") || r.ends_with("{") || r.ends_with("}") || r.ends_with(";") || r.ends_with(",")
     }
-    s
 }
 
 test "check finds broken links and thin pages" {
     let s = mem_site()
-    let w = s.page("start/windows") ?? 99
-    assert s.pages[w].title == "Windows"
-    assert s.pages[s.page("start/install") ?? 99].group == "Start"
+    assert s.pages[s.find("start/windows") ?? 99].title == "Windows"
+    assert s.pages[s.find("start/install") ?? 99].group == "Start"
     let issues = check_site(s)
     let text = issues_text(issues)
     assert count_errors(issues) == 2
@@ -146,7 +172,7 @@ test "outputs: pages, twins, llms.txt and search" {
     assert home.contains("<title>Welcome · Marrow</title>")
     assert home.contains("<link rel=\"canonical\" href=\"https://marrowmc.com/docs/\">")
     assert home.contains("<img src=\"/docs/logo.png\"")
-    assert home.contains("<a class=\"next\" href=\"/docs/start/install/\"><b>Install</b><small>Next page</small></a>")
+    assert home.contains("<a class=\"next\" href=\"/docs/start/install/\"><small>Next</small><b>Install</b></a>")
     assert !home.contains("/_bl/rev")
     let page = files.get("start/install/index.html")?
     assert page.contains("<p class=\"eyebrow\">Start</p>")
@@ -158,35 +184,54 @@ test "outputs: pages, twins, llms.txt and search" {
     let llms = files.get("llms.txt")?
     assert llms.contains("## Start\n\n- [Install](https://marrowmc.com/docs/start/install.md): Get the CLI.\n- [Windows](https://marrowmc.com/docs/start/windows.md)\n")
     assert files.get("llms-full.txt")?.contains("<!-- https://marrowmc.com/docs/start/install/ -->")
-    let idx = files.get("search.json")?
-    assert idx.contains("{\"u\":\"/docs/start/install/\",\"t\":\"Install\",\"d\":\"Get the CLI.\",\"s\":[")
-    assert idx.contains("[\"path\",\"Path\",")
+    let index = files.get("search.json")?
+    assert index.contains("{\"u\":\"/docs/start/install/\",\"t\":\"Install\",\"d\":\"Get the CLI.\",\"s\":[")
+    assert index.contains("[\"path\",\"PATH\",")
     assert outputs(s, true).get("index.html")?.contains("/_bl/rev")
 }
 
-test "find ranks heading matches first" {
+test "a changelog has an Atom feed" {
+    let s = mem_site()
+    add_page(mut s, "changelog.md", split_front(CHANGES))
+    let files = outputs(s, false)
+    assert files.get("changelog/index.html")?.contains("<link rel=\"alternate\" type=\"application/atom+xml\" href=\"/docs/changelog/feed.xml\">")
+    let feed = files.get("changelog/feed.xml")?
+    assert feed.contains("<updated>2026-02-10T00:00:00Z</updated>\n<entry>\n<title>Tabs &amp; more</title>")
+    assert feed.contains("<id>https://marrowmc.com/docs/changelog/#2026-01-31-first</id>")
+    assert feed.contains("&lt;p&gt;Old.&lt;/p&gt;")
+    s.cfg.url = ""
+    assert !outputs(s, false).contains("changelog/feed.xml")
+}
+
+test "find ranks heading matches first and finds a page by its title" {
     let s = mem_site()
     let hits = search(s, "add path", 5)
-    assert hits.len() > 0
     assert s.pages[hits[0].page].slug == "start/windows"
+    let titled = search(s, "install", 5)
+    assert s.pages[titled[0].page].slug == "start/install"
     assert search(s, "zebra", 5).is_empty()
 }
 
 test "load reads a folder, fills includes and writes the site" {
     provide { std.sys.MemFs } {
-        fixture()?
+        write_fixture()?
         let s = load("site/docs")?
         assert s.pages.len() == 3
         assert s.assets.len() == 1 && s.assets[0] == "logo.png"
         assert s.deps.len() == 2
-        let i = s.page("start/install") ?? 99
-        assert s.pages[i].md.contains("void a() {}\nvoid b() {}\n```")
-        assert s.pages[i].md.contains("say(\"hi\");\n```")
+        let install: view Page = s.pages[s.find("start/install") ?? 99]
+        assert install.md.contains("void a() {}\nvoid b() {}\n```")
+        assert install.md.contains("say(\"hi\");\n```")
         assert count_errors(check_site(s)) == 2
-        let files = outputs(s, false)
-        let n = write_site(s, "out")?
-        assert n == files.len() + 1
+        assert write_site(s, "out")? == outputs(s, false).len() + 1
         assert std.sys.Fs.read_text("out/start/windows/index.html")?.contains("<h1>Windows</h1>")
         assert std.sys.Fs.read_text("out/logo.png")? == "png"
     }
+}
+
+test "content types" {
+    assert content_type("a/index.html") == "text/html; charset=utf-8"
+    assert content_type("guide.md") == "text/markdown; charset=utf-8"
+    assert content_type("img/x.webp") == "image/webp"
+    assert content_type("v1.2/README") == "application/octet-stream"
 }

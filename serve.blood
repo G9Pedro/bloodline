@@ -1,276 +1,112 @@
 namespace bloodline
 
-// `bloodline dev`: serves the site from memory on 127.0.0.1 and rebuilds when a page, an
-// asset, `bloodline.md` or an included source file changes. Open pages poll `/_bl/rev`
-// and reload. One thread, no dependencies: requests are tiny and the site fits in memory.
-
-/// A connection still sending its request. The descriptor is kept raw so waiting
-/// connections can sit in a plain list.
-priv struct Conn {
-    raw: i32
-    buf: std.bytes.Bytes
-    since: u64
-}
+// `bloodline dev`: serves the site from memory on 127.0.0.1. Each request for a page first
+// looks for changed files and rebuilds if there are any, so an idle server does no work.
+// Open pages ask `/_bl/rev` whether to reload.
 
 /// The site as `dev` serves it.
 priv struct Live {
-    root: str
     site: Site
     files: Map<str, str>
-    assets: Set<str>
+    /// Counts builds; open pages reload when it changes.
     rev: u64
-    stamp: u64
+    /// Fingerprint of the files the last build read.
+    seen: u64
 }
 
-priv const POLL_NS: u64 = 250000000
-priv const IDLE_NS: u64 = 10000000000
-
-/// Serves the docs at `root` on `port` until stopped.
-pub fn serve(root: str, port: u16) -> u8 needs { std.sys.Host } {
-    let live = Live { root: root.clone(), site: empty_site(), files: Map.new(), assets: Set.new(), rev: 0, stamp: 0 }
-    rebuild(mut live)
-    let lst = std.sys.Net.listen(std.sys.SocketAddr.localhost(port), std.sys.ListenOptions {}) catch {
-        std.sys.IoError { .. } => {
+/// Serves `site` on `port` until stopped, rebuilding it as its files change.
+pub fn serve(move site: Site, port: u16) -> u8 needs { std.sys.Host } {
+    say("bloodline: http://127.0.0.1:$port${site.cfg.base}")
+    let live = Live { files: outputs(site, true), seen: fingerprint(site), rev: 1, site }
+    report(live.site)
+    try {
+        provide { DocsApp(move live) } { http.serve(port)? }
+        0
+    } catch {
+        // The routes never clash, so what fails is the port.
+        _ => {
             std.sys.Stdio.eprintln("bloodline: cannot listen on 127.0.0.1:$port")
-            return 1
+            1
         }
     }
-    std.sys.Net.set_nonblocking(lst, true) ?? ()
-    say("serving http://127.0.0.1:$port${live.site.cfg.base}")
-    let pending: Vec<Conn> = []
-    let polled = std.sys.Clock.now()
-    while true {
-        let busy = accept_all(lst, mut pending)
-        if step(mut pending, live) { busy = true }
-        let now = std.sys.Clock.now()
-        if now - polled > POLL_NS {
-            polled = now
-            if fingerprint(live.site) != live.stamp { rebuild(mut live) }
-        }
-        if !busy { std.sys.Clock.sleep(std.time.millis(4)) }
+}
+
+priv layer DocsApp(move live: Live): http.App needs { std.sys.Fs, std.sys.Stdio } {
+    let state: std.sync.Mutex<Live> = std.sync.Mutex.new(move live)
+
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/", 0)?
+        b.add(.Get, "/*path", 1)?
     }
-    std.sys.Net.close_quiet(move lst)
-    0
-}
 
-priv fn empty_site() -> Site {
-    Site { root: "", cfg: Config {}, nav: [], pages: [], by_slug: Map.new(), assets: [], issues: [], deps: [] }
-}
-
-priv fn say(s: str) needs { std.sys.Stdio } {
-    std.sys.Stdio.write_out(std.bytes.of_str("$s\n")) ?? ()
-}
-
-/// Reloads the site; on failure keeps serving the last good build.
-priv fn rebuild(mut live: Live) needs { std.sys.Host } {
-    let t0 = std.sys.Clock.now()
-    let site = load(live.root) catch {
-        std.sys.IoError { kind, path } => {
-            std.sys.Stdio.eprintln("bloodline: cannot read `$path`")
-            live.stamp = fingerprint(live.site)
-            return
-        }
-        std.Malformed { .. } => {
-            std.sys.Stdio.eprintln("bloodline: a file is not UTF-8")
-            live.stamp = fingerprint(live.site)
-            return
-        }
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(res) { return res }
+        let path = std.text.from_utf8_slice(req.path()) ?? "/"
+        std.sync.Mutex.with(state) { mut live => respond(mut live, path) }
     }
+}
+
+priv fn respond(mut live: Live, path: str) -> http.Response needs { std.sys.Fs, std.sys.Stdio } {
+    if path == "/_bl/rev" || path.ends_with("/") { refresh(mut live) }
+    if path == "/_bl/rev" { return http.Response.text(200, "${live.rev}").with_header("Cache-Control", "no-store") }
+    let rest = path.strip_prefix(live.site.cfg.base) catch { NotFound { .. } => return redirect(live.site.cfg.base) }
+    let file = if rest.is_empty() || rest.ends_with("/") { "${rest}index.html" } else { rest }
+    if live.files.get_view(file) is .Some(text) { return send(file, std.bytes.of_str(text)) }
+    if live.site.assets.contains(file) {
+        return send(file, std.sys.Fs.read(std.path.join(live.site.root, file)) ?? [])
+    }
+    if live.files.contains("$file/index.html") { return redirect("$path/") }
+    http.Response.text(404, "No page at $path\n")
+}
+
+priv fn redirect(to: str) -> http.Response {
+    http.Response.empty(302).with_header("Location", to)
+}
+
+priv fn send(file: str, move body: Vec<u8>) -> http.Response {
+    http.Response.bytes(200, body).with_content_type(content_type(file)).with_header("Cache-Control", "no-store")
+}
+
+/// The Content-Type for a file name. Text is always UTF-8.
+priv fn content_type(file: str) -> str {
+    let kind = std.mime.from_path(file) ?? "application/octet-stream"
+    if kind.starts_with("text/") { "$kind; charset=utf-8" } else { kind }
+}
+
+/// Rebuilds when a file changed. If the docs cannot be read, the last build stays up.
+priv fn refresh(mut live: Live) needs { std.sys.Fs, std.sys.Stdio } {
+    let now = fingerprint(live.site)
+    if now == live.seen { return }
+    live.seen = now
+    let .Some(site) = load_or_say(live.site.root) else { return }
     live.files = outputs(site, true)
-    live.assets = Set.new()
-    for a in site.assets { live.assets.insert(a.clone()) }
-    live.stamp = fingerprint(site)
-    let issues = check_site(site)
+    // The new build may include files the old one did not.
+    live.seen = fingerprint(site)
     live.site = site
     live.rev += 1
-    let ms = (std.sys.Clock.now() - t0) / 1000000
-    let errors = count_errors(issues)
-    let o = std.bytes.Bytes.new()
-    for x in issues {
-        if x.error { o.push_str("${x.file}:${x.line}: error: ${x.msg}\n") }
-    }
-    o.push_str("built ${live.site.pages.len()} pages in ${ms}ms")
-    if errors > 0 { o.push_str(", $errors errors") }
-    say(o.to_str() ?? "")
+    report(live.site)
 }
 
-/// A number that changes when any watched file changes.
-@overflow(wrap)
+/// Prints the errors `check` finds, then a count of pages.
+priv fn report(s: Site) needs { std.sys.Stdio } {
+    let errors = check_site(s).filter { x => x.fatal }
+    std.sys.Stdio.write_err_bytes(issues_text(errors)) ?? ()
+    say("built ${s.pages.len()} pages, ${errors.len()} errors")
+}
+
+/// A number that changes when a file the site is built from is added, removed or edited.
 priv fn fingerprint(s: Site) -> u64 needs { std.sys.Fs } {
-    let h: u64 = stamp_of(std.path.join(s.root, CONFIG_FILE))
-    for p in s.pages { h = h * 31 + stamp_of(std.path.join(s.root, p.file)) }
-    for a in s.assets { h = h * 31 + stamp_of(std.path.join(s.root, a)) }
-    for d in s.deps { h = h * 31 + stamp_of(d) }
-    h = h * 31 + count_files(s.root, "")
-    h
-}
-
-@overflow(wrap)
-priv fn stamp_of(path: str) -> u64 needs { std.sys.Fs } {
-    let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return 1 }
-    st.modified.ns.to_u64() + st.len * 7
-}
-
-/// How many files `walk` sees, so new and deleted files count as changes.
-priv fn count_files(root: str, rel: str) -> u64 needs { std.sys.Fs } {
-    let pages: Vec<str> = []
+    let files: Vec<str> = [CONFIG_FILE]
     let assets: Vec<str> = []
-    walk(root, rel, mut pages, mut assets) ?? ()
-    pages.len() * 1000003 + assets.len()
-}
-
-/// Takes every connection waiting on `lst`. True if there was one.
-priv fn accept_all(lst: std.os.Fd, mut pending: Vec<Conn>) -> bool needs { std.sys.Net, std.sys.Clock } {
-    let any = false
-    loop {
-        let fd = std.sys.Net.accept_nonblocking(lst) catch { std.sys.IoError { .. } => return any }
-        pending.push(Conn { raw: std.os.into_raw(move fd), buf: std.bytes.Bytes.new(), since: std.sys.Clock.now() })
-        any = true
+    // An unreadable folder counts as an empty one until it is back.
+    walk(s.root, "", mut files, mut assets) ?? ()
+    let paths = [std.path.join(s.root, f) for f in files]
+    for a in assets { paths.push(std.path.join(s.root, a)) }
+    for d in s.deps { paths.push(d.clone()) }
+    let o = std.bytes.Bytes.new()
+    for path in paths {
+        o.push_str(path)
+        if (try std.sys.Fs.stat(path)) is .Ok(st) { o.push_str(" ${st.modified.ns} ${st.len}\n") }
     }
-    any
-}
-
-/// Reads from waiting connections and answers those with a full request. True if any
-/// made progress.
-priv fn step(mut pending: Vec<Conn>, live: Live) -> bool needs { std.sys.Host } {
-    let any = false
-    let now = std.sys.Clock.now()
-    let i: u64 = 0
-    while i < pending.len() {
-        let fd = std.os.from_raw(pending[i].raw)
-        let got: u64 = std.sys.Net.recv_upto(fd, mut pending[i].buf, 16384) catch {
-            std.sys.IoError { kind, .. } => if kind is .WouldBlock { std.u64.MAX } else { 0 }
-        }
-        let head_end = header_end(pending[i].buf)
-        if got == std.u64.MAX && head_end == 0 && now - pending[i].since < IDLE_NS && pending[i].buf.len() < 65536 {
-            pending[i].raw = std.os.into_raw(move fd)
-            i += 1
-            continue
-        }
-        any = true
-        if head_end == 0 && got != 0 && got != std.u64.MAX && now - pending[i].since < IDLE_NS && pending[i].buf.len() < 65536 {
-            pending[i].raw = std.os.into_raw(move fd)
-            i += 1
-            continue
-        }
-        if head_end > 0 {
-            std.sys.Net.set_nonblocking(fd, false) ?? ()
-            respond(fd, pending[i].buf.view_of()[..head_end], live)
-            if keeps_alive(pending[i].buf.view_of()[..head_end]) && (try std.sys.Net.set_nonblocking(fd, true)).is_ok() {
-                pending[i].buf.clear()
-                pending[i].since = now
-                pending[i].raw = std.os.into_raw(move fd)
-                i += 1
-                continue
-            }
-        }
-        std.sys.Net.close_quiet(move fd)
-        if (try pending.swap_remove(i)).is_err() { break }
-    }
-    any
-}
-
-/// True unless the request asked for the connection to close.
-priv fn keeps_alive(head: [u8]) -> bool {
-    let h = std.text.ascii_lower_str(std.text.from_utf8_slice(head) ?? "")
-    !h.contains("connection: close") && !h.contains(" http/1.0\r\n")
-}
-
-/// The length of the request head through its blank line, or 0 if it has not all arrived.
-priv fn header_end(b: [u8]) -> u64 {
-    if b.len() < 4 { return 0 }
-    for k in 0..b.len() - 3 {
-        if b[k] == '\r' && b[k + 1] == '\n' && b[k + 2] == '\r' && b[k + 3] == '\n' { return k + 4 }
-    }
-    0
-}
-
-priv fn respond(fd: std.os.Fd, head: [u8], live: Live) needs { std.sys.Host } {
-    let line_end = std.bytes.find_byte(head, 0, head.len(), '\r')
-    let line = std.text.from_utf8_slice(head[..line_end]) ?? ""
-    let parts = line.split(" ")
-    if parts.len() < 2 || (parts[0] != "GET" && parts[0] != "HEAD") {
-        send(fd, "405 Method Not Allowed", "text/plain; charset=utf-8", std.bytes.of_str("GET only\n"), parts[0] == "HEAD")
-        return
-    }
-    let head_only = parts[0] == "HEAD"
-    let q = parts[1].find("?") ?? parts[1].len()
-    let path = parts[1][..q].clone()
-    let base = live.site.cfg.base.clone()
-    if path == "/_bl/rev" {
-        send(fd, "200 OK", "text/plain", std.bytes.of_str("${live.rev}"), head_only)
-        return
-    }
-    if path.contains("..") || !(path.starts_with(base) || "$path/" == base) {
-        redirect(fd, base)
-        return
-    }
-    let rest: str = if path.len() >= base.len() { path[base.len()..].clone() } else { "" }
-    let key: str = if rest.is_empty() || rest.ends_with("/") { "${rest}index.html" } else { rest.clone() }
-    if live.files.lookup(key) is .Some(text) {
-        // Hashed names never change, so the browser may keep them.
-        let status: str = if key.starts_with("_bl/") { "200 OK\r\nCache-Control: max-age=31536000, immutable" } else { "200 OK\r\nCache-Control: no-store" }
-        send(fd, status, content_type(key), std.bytes.of_str(text), head_only)
-        return
-    }
-    if live.assets.contains(key) {
-        let bytes = std.sys.Fs.read(std.path.join(live.root, key)) catch { std.sys.IoError { .. } => [] }
-        send(fd, "200 OK", content_type(key), bytes, head_only)
-        return
-    }
-    if live.files.contains("$key/index.html") {
-        redirect(fd, "$path/")
-        return
-    }
-    send(fd, "404 Not Found", "text/html; charset=utf-8", std.bytes.of_str("<!doctype html><title>Not found</title><p>No page at <code>$path</code>. <a href=\"$base\">Back to the docs</a>.</p>"), head_only)
-}
-
-priv fn redirect(fd: std.os.Fd, to: str) needs { std.sys.Net } {
-    std.sys.Net.send(fd, std.bytes.of_str("HTTP/1.1 302 Found\r\nLocation: $to\r\nContent-Length: 0\r\n\r\n")) ?? ()
-}
-
-priv fn send(fd: std.os.Fd, status: str, kind: str, body: Vec<u8>, head_only: bool) needs { std.sys.Net } {
-    let head = "HTTP/1.1 $status\r\nContent-Type: $kind\r\nContent-Length: ${body.len()}\r\n\r\n"
-    std.sys.Net.send(fd, std.bytes.of_str(head)) ?? ()
-    if !head_only { std.sys.Net.send(fd, body) ?? () }
-}
-
-/// The Content-Type for a file name.
-pub fn content_type(path: str) -> str {
-    let dot = path.len() - last_dot(path)
-    let ext = if dot < path.len() { path[path.len() - dot..].clone() } else { "" }
-    match ext {
-        "html" => "text/html; charset=utf-8"
-        "css" => "text/css; charset=utf-8"
-        "js" => "text/javascript; charset=utf-8"
-        "json" => "application/json"
-        "md" => "text/markdown; charset=utf-8"
-        "txt" => "text/plain; charset=utf-8"
-        "svg" => "image/svg+xml"
-        "png" => "image/png"
-        "jpg" => "image/jpeg"
-        "jpeg" => "image/jpeg"
-        "gif" => "image/gif"
-        "webp" => "image/webp"
-        "avif" => "image/avif"
-        "ico" => "image/x-icon"
-        "mp4" => "video/mp4"
-        "webm" => "video/webm"
-        "mov" => "video/quicktime"
-        "woff2" => "font/woff2"
-        "pdf" => "application/pdf"
-        _ => "application/octet-stream"
-    }
-}
-
-/// The index just past the last `.` after the last `/` in `s`, or `s.len()` if none.
-priv fn last_dot(s: str) -> u64 {
-    let i: u64 = s.len()
-    while i > 0 {
-        let c = s.byte(i - 1)
-        if c == '.' { return i }
-        if c == '/' { return s.len() }
-        i -= 1
-    }
-    s.len()
+    std.hash.fnv1a(o)
 }

@@ -1,19 +1,16 @@
 namespace bloodline
 
-// A docs folder: `bloodline.md` (site settings and sidebar), Markdown pages and the files
-// next to them. Loading reads and renders every page; building turns that into files.
+// A docs folder: `bloodline.md` (settings and sidebar), Markdown pages and the files next to
+// them. Loading reads and renders every page.
 
-/// A link in the top bar.
-pub struct NavLink {
-    pub label: str
-    pub href: str
-}
+/// The settings file at the docs root.
+pub const CONFIG_FILE: str = "bloodline.md"
 
 /// Site settings, from the frontmatter of `bloodline.md`.
 pub struct Config {
     pub title: str = "Docs"
     pub description: str = ""
-    /// The site origin for canonical links, such as `https://marrowmc.com`.
+    /// The site origin for canonical links and feeds, such as `https://marrowmc.com`.
     pub url: str = ""
     /// The URL path the docs live under, such as `/docs/`.
     pub base: str = "/"
@@ -24,11 +21,18 @@ pub struct Config {
     pub logo: str = ""
     /// Where `src=` includes resolve, relative to the docs folder.
     pub src: str = "."
+    /// Extra stylesheets.
     pub css: Vec<str> = []
     pub links: Vec<NavLink> = []
 }
 
-/// One sidebar entry. `slug` names a page; `href` is set for outside links.
+/// A link above the sidebar.
+pub struct NavLink {
+    pub label: str
+    pub href: str
+}
+
+/// One sidebar entry: a page by `slug`, or an outside link when `href` is set.
 pub struct NavItem {
     pub label: str
     pub slug: str
@@ -38,20 +42,23 @@ pub struct NavItem {
     pub line: u64
 }
 
-/// One rendered page.
+/// True when this entry is page `slug`.
+pub fn NavItem.is_page(n: NavItem, slug: str) -> bool {
+    n.href.is_empty() && n.slug == slug
+}
+
+/// One page.
 pub struct Page {
     pub slug: str
     pub file: str
     pub title: str
     pub description: str
+    /// The sidebar group that lists it, or "".
     pub group: str
     /// The Markdown body, with `src=` includes filled in.
     pub md: str
-    pub html: str
-    pub toc: Vec<Toc>
-    pub refs: Vec<Ref>
-    pub sections: Vec<Section>
-    pub ids: Vec<str>
+    pub doc: Doc
+    pub layout: Layout
 }
 
 /// A loaded docs folder.
@@ -60,218 +67,12 @@ pub struct Site {
     pub cfg: Config
     pub nav: Vec<NavItem>
     pub pages: Vec<Page>
-    pub by_slug: Map<str, u64>
+    /// Files to copy as they are.
     pub assets: Vec<str>
-    pub issues: Vec<Issue>
-    /// Files outside the docs that includes read, so `dev` can watch them.
+    /// Files outside the docs that includes read.
     pub deps: Vec<str>
-}
-
-/// The settings file at the docs root.
-pub const CONFIG_FILE: str = "bloodline.md"
-
-/// Reads the settings and sidebar from `bloodline.md` source.
-pub fn parse_config(src: str) -> (Config, Vec<NavItem>) {
-    let f = split_front(src)
-    let c = Config {}
-    for p in f.meta {
-        let k = p.key.clone()
-        let v = p.value.clone()
-        if k == "title" {
-            c.title = v
-        } else if k == "description" {
-            c.description = v
-        } else if k == "url" {
-            c.url = trim_end_slash(v)
-        } else if k == "base" {
-            c.base = if v.ends_with("/") { v } else { "$v/" }
-        } else if k == "repo" {
-            c.repo = v
-        } else if k == "edit" {
-            c.edit = v
-        } else if k == "accent" {
-            c.accent = v
-        } else if k == "logo" {
-            c.logo = v
-        } else if k == "src" {
-            c.src = v
-        } else if k == "css" {
-            c.css.push(v)
-        } else if k == "link" {
-            let bar = v.find("|") ?? v.len()
-            if bar < v.len() { c.links.push(NavLink { label: v[..bar].trim(), href: v[bar + 1..].trim() }) }
-        }
-    }
-    (c, parse_nav(f.body, f.line))
-}
-
-priv fn trim_end_slash(s: str) -> str {
-    if s.ends_with("/") { s[..s.len() - 1].clone() } else { s }
-}
-
-/// Reads a sidebar: `## Group` headings over `- [Label](page.md)` lists. Indent two spaces
-/// per level to nest.
-pub fn parse_nav(body: str, first: u64) -> Vec<NavItem> {
-    let out: Vec<NavItem> = []
-    let group: str = ""
-    let ln = first
-    for row in body.split("\n") {
-        let t = row.trim()
-        if t.starts_with("## ") {
-            group = t[3..].trim()
-        } else if (t.starts_with("- [") || t.starts_with("* [")) && t.ends_with(")") {
-            let indent: u64 = 0
-            while indent < row.len() && row.byte(indent) == ' ' { indent += 1 }
-            let close = t.find("](") ?? t.len()
-            if close < t.len() {
-                let label = t[3..close].clone()
-                let target = t[close + 2..t.len() - 1].trim()
-                let page = !has_url_scheme(target) && !target.starts_with("/")
-                out.push(NavItem {
-                    label,
-                    slug: if page { slug_of(std.path.normalize(target)) } else { "" },
-                    href: if page { "" } else { target },
-                    depth: indent / 2,
-                    group: group.clone(),
-                    line: ln,
-                })
-            }
-        }
-        ln += 1
-    }
-    out
-}
-
-priv fn has_url_scheme(d: str) -> bool {
-    let colon = d.find(":") ?? d.len()
-    let slash = d.find("/") ?? d.len()
-    colon < d.len() && colon < slash
-}
-
-/// Lists Markdown pages and other files under `root/rel`. Names starting with `.` or `_`
-/// are skipped, so drafts and partials stay out.
-pub fn walk(root: str, rel: str, mut pages: Vec<str>, mut assets: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let dir = if rel.is_empty() { root.clone() } else { std.path.join(root, rel) }
-    for e in std.sys.Fs.list(dir)? {
-        if e.name.starts_with(".") || e.name.starts_with("_") || e.name == "node_modules" { continue }
-        let path = if rel.is_empty() { e.name.clone() } else { "$rel/${e.name}" }
-        if e.kind is .Dir {
-            walk(root, path, mut pages, mut assets)?
-        } else if e.name.ends_with(".md") {
-            if path != CONFIG_FILE { pages.push(path) }
-        } else {
-            assets.push(path)
-        }
-    }
-}
-
-/// Fills fences that name `src=path`, `src=path#L3-L9` or `src=path#region` with that code.
-pub fn expand_includes(src: str, base: str, file: str, first: u64, mut issues: Vec<Issue>, mut deps: Vec<str>) -> str needs { std.sys.Fs } {
-    if !src.contains("src=") { return src.clone() }
-    let out = std.bytes.Bytes.with_capacity(src.len())
-    let rows = src.split("\n")
-    let i: u64 = 0
-    while i < rows.len() {
-        let row = rows[i].clone()
-        out.push_str(row)
-        if i + 1 < rows.len() { out.push_byte('\n') }
-        let t = row.trim()
-        if (t.starts_with("```") || t.starts_with("~~~")) && t.contains("src=") {
-            let f = parse_info(strip_fence(t))
-            let fence = fence_mark(t)
-            let hash = f.src.find("#") ?? f.src.len()
-            deps.push(std.path.join(base, f.src[..hash].clone()))
-            let code: str = try {
-                include(base, f.src)?
-            } catch {
-                std.sys.IoError { .. } => {
-                    issues.push(Issue { file: file.clone(), line: first + i, error: true, msg: "cannot read `${f.src}`" })
-                    ""
-                }
-                std.Malformed { .. } => {
-                    issues.push(Issue { file: file.clone(), line: first + i, error: true, msg: "`${f.src}` is not UTF-8" })
-                    ""
-                }
-                NotFound { .. } => {
-                    issues.push(Issue { file: file.clone(), line: first + i, error: true, msg: "`${f.src}`: no such lines or region" })
-                    ""
-                }
-            }
-            out.push_str(code)
-            if !code.is_empty() && !code.ends_with("\n") { out.push_byte('\n') }
-            i += 1
-            while i < rows.len() && !rows[i].trim().starts_with(fence) { i += 1 }
-            continue
-        }
-        i += 1
-    }
-    out.to_str() ?? src.clone()
-}
-
-/// The run of fence characters that opens `t`.
-priv fn fence_mark(t: str) -> str {
-    let n: u64 = 0
-    while n < t.len() && t.byte(n) == t.byte(0) { n += 1 }
-    t[..n].clone()
-}
-
-priv fn strip_fence(t: str) -> str {
-    let n: u64 = 0
-    while n < t.len() && (t.byte(n) == '`' || t.byte(n) == '~') { n += 1 }
-    t[n..].clone()
-}
-
-/// The code `spec` names: a whole file, `#L3-L9` lines or a `#region name` block.
-pub fn include(base: str, spec: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, NotFound } {
-    let hash = spec.find("#") ?? spec.len()
-    let text = std.sys.Fs.read_text(std.path.join(base, spec[..hash].clone()))?
-    if hash >= spec.len() { return text }
-    pick(text, spec[hash + 1..].clone())?
-}
-
-/// The part of `text` that fragment `frag` names, dedented.
-pub fn pick(text: str, frag: str) -> str fails { NotFound } {
-    let rows = text.split("\n")
-    if frag.starts_with("L") {
-        let dash = frag.find("-") ?? frag.len()
-        let a = std.num.parse_u64(frag[1..dash]) ?? 0
-        let b_txt: str = if dash < frag.len() { frag[dash + 1..].clone() } else { frag[1..].clone() }
-        let b = std.num.parse_u64(if b_txt.starts_with("L") { b_txt[1..] } else { b_txt[..] }) ?? 0
-        if a == 0 || b < a || b > rows.len() { fail NotFound {} }
-        return dedent(rows.view_of()[a - 1..b])
-    }
-    let start: u64 = rows.len()
-    for i in 0..rows.len() {
-        if start == rows.len() && marks_region(rows[i], "#region ", frag) { start = i + 1 }
-    }
-    if start == rows.len() { fail NotFound {} }
-    let end = start
-    while end < rows.len() && !rows[end].contains("#endregion") { end += 1 }
-    dedent(rows.view_of()[start..end])
-}
-
-priv fn marks_region(row: str, tag: str, name: str) -> bool {
-    let at = row.find(tag) ?? row.len()
-    at < row.len() && row[at + tag.len()..].trim() == name
-}
-
-/// `rows` joined by newlines with their shared leading spaces removed.
-pub fn dedent(rows: [str]) -> str {
-    let cut: u64 = std.u64.MAX
-    for r in rows {
-        if r.trim().is_empty() { continue }
-        let n: u64 = 0
-        while n < r.len() && r.byte(n) == ' ' { n += 1 }
-        if n < cut { cut = n }
-    }
-    if cut == std.u64.MAX { cut = 0 }
-    let o = std.bytes.Bytes.new()
-    for i in 0..rows.len() {
-        if i > 0 { o.push_byte('\n') }
-        let r = rows[i].clone()
-        if r.len() >= cut { o.push_str(r[cut..]) }
-    }
-    o.to_str() ?? ""
+    pub issues: Vec<Issue>
+    priv by_slug: Map<str, u64>
 }
 
 /// Loads and renders the docs folder at `root`.
@@ -279,52 +80,141 @@ pub fn load(root: str) -> Site needs { std.sys.Fs } fails { std.sys.IoError, std
     let site = new_site(root, std.sys.Fs.read_text(std.path.join(root, CONFIG_FILE))?)
     let files: Vec<str> = []
     walk(root, "", mut files, mut site.assets)?
-    let base_src = std.path.join(root, site.cfg.src)
+    let code = std.path.join(root, site.cfg.src)
     for file in files {
-        let f = split_front(std.sys.Fs.read_text(std.path.join(root, file))?)
-        let body = expand_includes(f.body, base_src, file, f.line, mut site.issues, mut site.deps)
-        add_page(mut site, file, f.meta, body, f.line)
+        let front = split_front(std.sys.Fs.read_text(std.path.join(root, file))?)
+        front.body = expand_includes(front, code, file, mut site.issues, mut site.deps)
+        add_page(mut site, file, front)
     }
     site
 }
 
+/// Lists the Markdown pages and other files under `root/rel`. Names starting with `.` or `_`
+/// are skipped, so drafts and partials stay out.
+pub fn walk(root: str, rel: str, mut pages: Vec<str>, mut assets: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for e in std.sys.Fs.list(if rel.is_empty() { root.clone() } else { std.path.join(root, rel) })? {
+        if e.name.starts_with(".") || e.name.starts_with("_") || e.name == "node_modules" { continue }
+        let path = if rel.is_empty() { e.name.clone() } else { "$rel/${e.name}" }
+        if e.kind is .Dir {
+            walk(root, path, mut pages, mut assets)?
+        } else if !path.ends_with(".md") {
+            assets.push(path)
+        } else if path != CONFIG_FILE {
+            pages.push(path)
+        }
+    }
+}
+
 /// A site with no pages yet, from the source of its `bloodline.md`.
 pub fn new_site(root: str, settings: str) -> Site {
-    let (cfg, nav) = parse_config(settings)
-    Site { root: root.clone(), cfg, nav, pages: [], by_slug: Map.new(), assets: [], issues: [], deps: [] }
-}
-
-/// Renders a page and adds it. `body` starts on source line `line`.
-pub fn add_page(mut site: Site, file: str, meta: [Pair], body: str, line: u64) {
-    let slug = slug_of(file)
-    let r = Render.new(file, slug, site.cfg.base)
-    render_page(mut r, body, line)
-    let title = meta_get(meta, "title")
-    site.issues.append_move(std.mem.take(mut r.issues))
-    site.by_slug.insert(slug.clone(), site.pages.len())
-    site.pages.push(Page {
-        slug: slug.clone(),
-        file: file.clone(),
-        title: if !title.is_empty() { title } else if !r.title.is_empty() { r.title.clone() } else { slug.clone() },
-        description: meta_get(meta, "description"),
-        group: group_of(site.nav, slug),
-        md: body.clone(),
-        html: r.out.to_str() ?? "",
-        toc: std.mem.take(mut r.toc),
-        refs: std.mem.take(mut r.refs),
-        sections: std.mem.take(mut r.sections),
-        ids: std.mem.take(mut r.ids),
-    })
-}
-
-priv fn group_of(nav: [NavItem], slug: str) -> str {
-    for n in nav {
-        if n.href.is_empty() && n.slug == slug { return n.group.clone() }
+    let front = split_front(settings)
+    Site {
+        root: root.clone(),
+        cfg: parse_config(front),
+        nav: parse_nav(front),
+        pages: [],
+        assets: [],
+        deps: [],
+        issues: [],
+        by_slug: Map.new(),
     }
-    ""
 }
 
-/// The page for `slug`, if there is one.
-pub fn Site.page(s: Site, slug: str) -> Option<u64> {
+/// Renders a page and adds it.
+pub fn add_page(mut s: Site, file: str, front: Front) {
+    let slug = slug_of(file)
+    let layout: Layout = match front.get("layout") {
+        "" | "doc" => .Doc,
+        "changelog" => .Changelog,
+        _ => {
+            s.issues.push(Issue.error(file, 1, "unknown `layout`; use `doc` or `changelog`"))
+            .Doc
+        }
+    }
+    let doc = render_page(Place { file: file.clone(), base: s.cfg.base.clone(), layout }, front.body, front.line)
+    s.issues.append_move(std.mem.replace(mut doc.issues, []))
+    let title = front.get("title")
+    if title.is_empty() { title = if doc.title.is_empty() { slug.clone() } else { doc.title.clone() } }
+    let description = front.get("description")
+    // A page that opens with cards or a heading is still found by its summary.
+    if doc.sections[0].text.is_empty() { doc.sections[0].text = description.clone() }
+    let group = ""
+    for n in s.nav {
+        if n.is_page(slug) {
+            group = n.group.clone()
+            break
+        }
+    }
+    s.by_slug.insert(slug.clone(), s.pages.len())
+    s.pages.push(Page { slug, file: file.clone(), title, description, group, md: front.body.clone(), doc, layout })
+}
+
+/// The index of page `slug`, if there is one.
+pub fn Site.find(s: Site, slug: str) -> Option<u64> {
     s.by_slug.lookup(slug)
+}
+
+/// The pages in reading order: the sidebar first, then pages it leaves out.
+pub fn Site.reading_order(s: Site) -> Vec<u64> {
+    let order: Vec<u64> = []
+    let seen: Set<u64> = Set.new()
+    for n in s.nav {
+        if n.href.is_empty() && s.find(n.slug) is .Some(i) && seen.insert(i) { order.push(i) }
+    }
+    for i in 0..s.pages.len() {
+        if seen.insert(i) { order.push(i) }
+    }
+    order
+}
+
+/// Reads the settings from `bloodline.md`. Unknown keys are ignored.
+priv fn parse_config(f: Front) -> Config {
+    let c = Config {}
+    for m in f.meta {
+        let value = m.value.clone()
+        match m.key {
+            "title" => { c.title = value }
+            "description" => { c.description = value }
+            "url" => { c.url = value.strip_suffix("/") ?? value }
+            "base" => { c.base = if value.ends_with("/") { value } else { "$value/" } }
+            "repo" => { c.repo = value }
+            "edit" => { c.edit = value }
+            "accent" => { c.accent = value }
+            "logo" => { c.logo = value }
+            "src" => { c.src = value }
+            "css" => c.css.push(value),
+            "link" => if (try value.split_once("|")) is .Ok(pair) {
+                c.links.push(NavLink { label: pair.before.trim(), href: pair.after.trim() })
+            },
+            _ => {}
+        }
+    }
+    c
+}
+
+/// Reads the sidebar: `## Group` headings over `- [Label](page.md)` lists, nested by two
+/// spaces a level.
+priv fn parse_nav(f: Front) -> Vec<NavItem> {
+    let items: Vec<NavItem> = []
+    let group = ""
+    let line = f.line
+    for row in f.body.lines_views() {
+        let t: view str = row.trim_view()
+        if t.starts_with("## ") {
+            group = t[3..].trim()
+        } else if t.starts_with("- [") && t.ends_with(")") && (try t.split_once("](")) is .Ok(pair) {
+            let target = pair.after[..pair.after.len() - 1].trim()
+            let outside = target.starts_with("/") || has_scheme(target)
+            items.push(NavItem {
+                label: pair.before[3..].clone(),
+                slug: if outside { "" } else { slug_of(std.path.normalize(target)) },
+                href: if outside { target } else { "" },
+                depth: indent_of(row) / 2,
+                group: group.clone(),
+                line,
+            })
+        }
+        line += 1
+    }
+    items
 }

@@ -1,0 +1,52 @@
+namespace bloodline
+
+// Search from the command line, with the same rules as the search box in `script.blood`.
+
+/// One search result: a section of a page.
+@derive(Copy)
+pub struct Hit {
+    pub score: u64
+    pub page: u64
+    pub section: u64
+}
+
+/// The best `max` sections for `query`. Every word must appear; a word counts 6 in the
+/// heading, 3 in the page title and 1 in the text. A page whose title has every word is one
+/// result, ranked above the rest, unless a heading matches too.
+pub fn search(s: Site, query: str, max: u64) -> Vec<Hit> {
+    let lower = std.text.ascii_lower_str(query)
+    let words = lower.words_views()
+    let hits: Vec<Hit> = []
+    if words.is_empty() { return hits }
+    for i in 0..s.pages.len() {
+        let title = std.text.ascii_lower_str(s.pages[i].title)
+        let titled = has_all(title, words)
+        for j in 0..s.pages[i].doc.sections.len() {
+            let heading = std.text.ascii_lower_str(s.pages[i].doc.sections[j].title)
+            let text = std.text.ascii_lower_str(s.pages[i].doc.sections[j].text)
+            let score: u64 = 0
+            let in_heading = false
+            for w in words {
+                let points: u64 = if heading.contains(w) { 6 } else if title.contains(w) { 3 } else if text.contains(w) { 1 } else { 0 }
+                if points == 0 {
+                    score = 0
+                    break
+                }
+                in_heading = in_heading || points == 6
+                score += points
+            }
+            if titled && !in_heading { score = if j == 0 { score + 20 } else { 0 } }
+            if score > 0 { hits.push(Hit { score, page: i, section: j }) }
+        }
+    }
+    hits.sort_by { a, b => b.score.cmp(a.score) }
+    hits.truncate(max)
+    hits
+}
+
+priv fn has_all(s: str, words: [view str]) -> bool {
+    for w in words {
+        if !s.contains(w) { return false }
+    }
+    true
+}

@@ -1,58 +1,67 @@
 namespace bloodline
 
-// `bloodline check`: everything a reader would trip on, found before they do. Broken links
-// and anchors, missing files, bad includes and unknown blocks are errors; pages left out
-// of the sidebar or without a summary are warnings.
+// `bloodline check`: what a reader would trip on, found before they do.
 
-/// Every problem in the site, errors and warnings, in file order.
+/// A problem in the docs.
+pub struct Issue {
+    pub file: str
+    pub line: u64
+    /// True when it should stop a build.
+    pub fatal: bool
+    pub msg: str
+}
+
+pub fn Issue.error(file: str, line: u64, msg: str) -> Issue {
+    Issue { file: file.clone(), line, fatal: true, msg: msg.clone() }
+}
+
+pub fn Issue.warning(file: str, line: u64, msg: str) -> Issue {
+    Issue { file: file.clone(), line, fatal: false, msg: msg.clone() }
+}
+
+priv fn Issue.level(x: Issue) -> str {
+    if x.fatal { "error" } else { "warning" }
+}
+
+/// Every problem in the site. Broken links and anchors, missing files, bad includes, unknown
+/// blocks and undated changelog entries are errors; pages missing from the sidebar or without
+/// a summary are warnings.
 pub fn check_site(s: Site) -> Vec<Issue> {
-    let out: Vec<Issue> = []
-    for x in s.issues { out.push(x.clone()) }
-    let assets: Set<str> = Set.new()
-    for a in s.assets { assets.insert(a.clone()) }
-    let listed: Set<str> = Set.new()
+    let out = s.issues.clone()
     for n in s.nav {
-        if !n.href.is_empty() { continue }
-        listed.insert(n.slug.clone())
-        if s.by_slug.lookup(n.slug).is_none() {
-            out.push(Issue { file: CONFIG_FILE, line: n.line, error: true, msg: "sidebar links to a missing page `${n.slug}`" })
+        if n.href.is_empty() && s.find(n.slug).is_none() {
+            out.push(Issue.error(CONFIG_FILE, n.line, "sidebar links to a missing page `${n.slug}`"))
         }
     }
     for p in s.pages {
-        for r in p.refs {
-            if r.asset {
-                if !assets.contains(r.slug) {
-                    out.push(Issue { file: p.file.clone(), line: r.line, error: true, msg: "missing file `${r.slug}`" })
-                }
-                continue
-            }
-            let .Some(i) = s.by_slug.lookup(r.slug) else {
-                out.push(Issue { file: p.file.clone(), line: r.line, error: true, msg: "link to a missing page `${show_slug(r.slug)}`" })
-                continue
-            }
-            if !r.anchor.is_empty() && !s.pages[i].ids.contains(r.anchor) {
-                out.push(Issue { file: p.file.clone(), line: r.line, error: true, msg: "no heading `#${r.anchor}` in `${s.pages[i].file}`" })
-            }
+        for r in p.doc.refs {
+            if broken(s, r) is .Some(msg) { out.push(Issue.error(p.file, r.line, msg)) }
         }
-        if !listed.contains(p.slug) {
-            out.push(Issue { file: p.file.clone(), line: 1, error: false, msg: "page is not in the sidebar" })
-        }
+        if !s.nav.any({ n => n.is_page(p.slug) }) { out.push(Issue.warning(p.file, 1, "page is not in the sidebar")) }
         if p.description.is_empty() {
-            out.push(Issue { file: p.file.clone(), line: 1, error: false, msg: "no `description` in the frontmatter; search, llms.txt and link previews use it" })
+            out.push(Issue.warning(p.file, 1, "no `description` in the frontmatter; search, llms.txt and link previews use it"))
         }
     }
     out
 }
 
-priv fn show_slug(slug: str) -> str {
-    if slug.is_empty() { "index" } else { slug.clone() }
+/// What is wrong with link `r`, if anything.
+priv fn broken(s: Site, r: Ref) -> Option<str> {
+    if r.kind is .File {
+        return if s.assets.contains(r.target) { .None } else { .Some("missing file `${r.target}`") }
+    }
+    let .Some(i) = s.find(r.target) else {
+        return .Some("link to a missing page `${if r.target.is_empty() { "index" } else { r.target }}`")
+    }
+    if r.anchor.is_empty() || s.pages[i].doc.ids.contains(r.anchor) { return .None }
+    .Some("no heading `#${r.anchor}` in `${s.pages[i].file}`")
 }
 
 /// How many of `issues` are errors.
 pub fn count_errors(issues: [Issue]) -> u64 {
     let n: u64 = 0
     for x in issues {
-        if x.error { n += 1 }
+        if x.fatal { n += 1 }
     }
     n
 }
@@ -60,13 +69,7 @@ pub fn count_errors(issues: [Issue]) -> u64 {
 /// `issues` as `file:line: error: message` lines.
 pub fn issues_text(issues: [Issue]) -> str {
     let o = std.bytes.Bytes.new()
-    for x in issues {
-        o.push_str("${x.file}:")
-        o.push_u64(x.line)
-        o.push_str(if x.error { ": error: " } else { ": warning: " })
-        o.push_str(x.msg)
-        o.push_byte('\n')
-    }
+    for x in issues { o.push_str("${x.file}:${x.line}: ${x.level()}: ${x.msg}\n") }
     o.to_str() ?? ""
 }
 
@@ -74,15 +77,12 @@ pub fn issues_text(issues: [Issue]) -> str {
 pub fn issues_json(issues: [Issue]) -> str {
     let o = std.bytes.Bytes.new()
     o.push_byte('[')
-    for k in 0..issues.len() {
-        let x = issues[k].clone()
-        if k > 0 { o.push_byte(',') }
+    for i in 0..issues.len() {
+        if i > 0 { o.push_byte(',') }
         o.push_str("{\"file\":")
-        json_str(mut o, x.file)
-        o.push_str(",\"line\":")
-        o.push_u64(x.line)
-        o.push_str(if x.error { ",\"level\":\"error\",\"msg\":" } else { ",\"level\":\"warning\",\"msg\":" })
-        json_str(mut o, x.msg)
+        json_str(mut o, issues[i].file)
+        o.push_str(",\"line\":${issues[i].line},\"level\":\"${issues[i].level()}\",\"msg\":")
+        json_str(mut o, issues[i].msg)
         o.push_byte('}')
     }
     o.push_str("]\n")

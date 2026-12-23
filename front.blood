@@ -1,0 +1,51 @@
+namespace bloodline
+
+// Frontmatter: the `key: value` lines between two `---` at the top of a Markdown file.
+
+/// One `key: value` line.
+pub struct Meta {
+    pub key: str
+    pub value: str
+}
+
+/// A Markdown file split into its frontmatter and body.
+pub struct Front {
+    pub meta: Vec<Meta>
+    pub body: str
+    /// The 1-based source line the body starts on.
+    pub line: u64
+}
+
+/// Splits the frontmatter off `src`. Without a closing `---` it is all body.
+pub fn split_front(src: str) -> Front {
+    let (first, at) = line_span(src, 0)
+    if src[..first].trim_view() != "---" { return Front { meta: [], body: src.clone(), line: 1 } }
+    let meta: Vec<Meta> = []
+    let line: u64 = 2
+    while at < src.len() {
+        let (end, next) = line_span(src, at)
+        let row: view str = src[at..end].trim_view()
+        if row == "---" { return Front { meta, body: src[next..].clone(), line: line + 1 } }
+        if (try row.split_once(":")) is .Ok(pair) {
+            meta.push(Meta { key: pair.before.trim(), value: unquote(pair.after.trim()) })
+        }
+        at = next
+        line += 1
+    }
+    Front { meta: [], body: src.clone(), line: 1 }
+}
+
+priv fn unquote(s: str) -> str {
+    for q in ["\"", "'"] {
+        if s.len() >= 2 && s.starts_with(q) && s.ends_with(q) { return s[1..s.len() - 1].clone() }
+    }
+    s.clone()
+}
+
+/// The value of `key`, or "" when it is missing.
+pub fn Front.get(f: Front, key: str) -> str {
+    for m in f.meta {
+        if m.key == key { return m.value.clone() }
+    }
+    ""
+}
