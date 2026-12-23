@@ -192,7 +192,7 @@ figure.code:hover .copy,figure.code .copy:focus-visible,figure.code .copy.ok{opa
 .entry:first-of-type>div::before{content:"";position:absolute;top:12px;left:-3.5px;width:6px;height:6px;border-radius:50%;background:var(--accent);outline:5px solid var(--bg)}
 
 // Contents. `script.blood` draws one thread through the headings and pours the liquid over it.
-// The room on the left keeps the drop clear of the scrolling edge.
+// The room on the left keeps the liquid clear of the scrolling edge.
 .toc{position:sticky;top:0;align-self:start;max-height:100vh;margin-left:-8px;padding:68px 24px 32px 8px;overflow-y:auto;scrollbar-width:none;font-size:13px}
 .toc p{margin:0 0 12px;color:var(--fg3)}
 .toc ul,.toc-mini ul{position:relative;margin:0;padding:0;list-style:none}

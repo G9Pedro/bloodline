@@ -18,7 +18,7 @@ const icon = (name, path) => `<svg class="ic ${name}" viewBox="0 0 24 24"><path 
 const html = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
 // Contents: one thread runs through the headings, bending where they nest. Blood coats the
-// part in view and hangs as a drop at the reading position.
+// part in view and swells softly at the reading position.
 let links = [], heads = [], stops = [], frame;
 function thread() {
 const list = $('.toc ul');
@@ -57,7 +57,7 @@ canvas.style.width = w / scale + 'px';
 canvas.style.height = h / scale + 'px';
 if (pool) e.blood_free(pool.at, pool.size);
 // One block holds the rows, the state, the stops and the pixels.
-const rows = 3 * h, state = 78, size = (rows + state + 3 * stops.length + w * h) * 4, at = e.blood_alloc(size, 16) >>> 0;
+const rows = 3 * h, state = 12, size = (rows + state + 3 * stops.length + w * h) * 4, at = e.blood_alloc(size, 16) >>> 0;
 const set = at + rows * 4, marks = set + state * 4, px = marks + stops.length * 12;
 pool = { e, at, size, w, h, scale, rows, state, set, px, ctx: canvas.getContext('2d') };
 new Float32Array(e.memory.buffer, set, state).fill(0);
@@ -98,8 +98,8 @@ if (!stops.length) return;
 const part = Math.min(1, scrollY / Math.max(1, root.scrollHeight - innerHeight)), eye = innerHeight * part;
 const at = tops.findLastIndex(top => top <= eye), next = tops[at + 1] ?? end;
 const start = stops[Math.max(0, at)][1], stop = stops[at + 1]?.[1] ?? stops.at(-1)[2];
-const bead = at < 0 ? start : start + (stop - start) * Math.min(1, (eye - tops[at]) / (next - tops[at]));
-goal = first < 0 ? [bead, bead, bead] : [stops[first][1], stops[last][2], bead];
+const peak = at < 0 ? start : start + (stop - start) * Math.min(1, (eye - tops[at]) / (next - tops[at]));
+goal = first < 0 ? [peak, peak, peak] : [stops[first][1], stops[last][2], peak];
 const rail = $('.toc');
 rail.scrollTop = (rail.scrollHeight - rail.clientHeight) * part;
 wake();

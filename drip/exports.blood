@@ -9,8 +9,8 @@ pub fn export_lay(mut rows: [f32], stops: [f32], scale: f32) {
 }
 
 @export("drip_flow")
-pub fn export_flow(mut s: [f32], from: f32, to: f32, bead: f32, dt: f32) -> f32 {
-    flow(mut s, from, to, bead, dt)
+pub fn export_flow(mut s: [f32], from: f32, to: f32, peak: f32, dt: f32) -> f32 {
+    flow(mut s, from, to, peak, dt)
 }
 
 @export("drip_paint")

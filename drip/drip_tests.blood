@@ -1,55 +1,68 @@
 namespace drip
 
-priv fn at_rest(bead: f32) -> Vec<f32> {
+priv fn at_rest(peak: f32) -> Vec<f32> {
     let s: Vec<f32> = Vec.filled(STATE, 0.0)
-    flow(mut s, 20.0, 60.0, bead, 0.0)
+    flow(mut s, 20.0, 160.0, peak, 0.0)
     s
 }
 
+/// The squared radius the swell adds along the thread.
 priv fn volume(s: [f32]) -> f32 {
-    let rows: Vec<f32> = Vec.filled(600, 0.0)
-    coat(mut rows, s, 200, 1.0)
     let sum: f32 = 0.0
-    for row in 200..400 { sum += rows[row] }
+    for y in 0..400 {
+        let radius = swell_at(s, y.to_f32())
+        sum += radius * radius
+    }
     sum
 }
 
-test "a drop at rest stays at rest" {
-    let s = at_rest(40.0)
-    assert flow(mut s, 20.0, 60.0, 40.0, 0.016) < 0.1
+test "a swell at rest stays at rest" {
+    let s = at_rest(80.0)
+    assert flow(mut s, 20.0, 160.0, 80.0, 0.016) < 0.1
 }
 
-test "a moving drop stretches, then settles where it was sent" {
-    let s = at_rest(20.0)
+test "a moving swell draws out, then gathers where it was sent" {
+    let s = at_rest(40.0)
+    let rest = s[NOSE] - s[TAIL]
     let longest: f32 = 0.0
     let motion: f32 = 0.0
     for _ in 0..240 {
-        motion = flow(mut s, 20.0, 60.0, 150.0, 0.016)
-        longest = std.f32.max(longest, s[PARCELS - 1] - s[0])
+        motion = flow(mut s, 20.0, 160.0, 140.0, 0.016)
+        longest = std.f32.max(longest, s[NOSE] - s[TAIL])
     }
-    assert longest > 40.0
+    assert longest > rest * 1.4
     assert motion < 0.2
-    assert std.f32.abs(s[PARCELS - 1] - 150.0) < 4.0
+    assert std.f32.abs(s[PEAK] - 140.0) < 0.5
 }
 
-test "stretching keeps the volume" {
-    let s = at_rest(40.0)
-    for i in 0..PARCELS { s[i] = 90.0 + i.to_f32() * 0.5 }
+test "a swell keeps clear of the ends of its film" {
+    assert at_rest(20.0)[PEAK] == 20.0 + ABOVE
+    assert at_rest(160.0)[PEAK] == 160.0 - BELOW
+    assert within(20.0, 20.0, 40.0) == 30.0
+}
+
+test "drawing out keeps the volume" {
+    let s = at_rest(100.0)
     let gathered = volume(s)
-    for i in 0..PARCELS { s[i] = 70.0 + i.to_f32() * 3.0 }
-    assert std.f32.abs(volume(s) - gathered) < gathered * 0.05
+    s[TAIL] = 20.0
+    s[NOSE] = 130.0
+    assert std.f32.abs(volume(s) - gathered) < gathered * 0.08
 }
 
-test "paints the liquid and leaves the rest clear" {
+test "paints the liquid, leaves the rest clear, and dries behind it" {
     let s = at_rest(40.0)
-    let rows: Vec<f32> = Vec.filled(300, 0.0)
-    let stops: Vec<f32> = [0.5, 10.0, 80.0]
+    let rows: Vec<f32> = Vec.filled(600, 0.0)
+    let stops: Vec<f32> = [0.5, 10.0, 180.0]
     lay(mut rows, stops, 1.0)
-    let out: Vec<u8> = Vec.filled(100 * 28 * 4, 7)
+    let out: Vec<u8> = Vec.filled(200 * 28 * 4, 7)
     assert paint(mut out, mut rows, s, 28, 1.0, 0.86, 0.12, 0.23, 0.016) == 0.0
-    let drop: u64 = (48 * 28 + 8) * 4
-    assert out[drop + 3] == 255
-    assert out[drop] > out[drop + 1]
-    assert out[drop + 18 * 4 + 3] == 0
+    let peak: u64 = (48 * 28 + 8) * 4
+    assert out[peak + 3] == 255
+    assert out[peak] > out[peak + 1]
+    assert out[peak + 18 * 4 + 3] == 0
     assert out[3] == 0
+    flow(mut s, 120.0, 160.0, 140.0, 0.0)
+    assert paint(mut out, mut rows, s, 28, 1.0, 0.86, 0.12, 0.23, 0.016) > 0.5
+    assert paint(mut out, mut rows, s, 28, 1.0, 0.86, 0.12, 0.23, 9.0) == 0.0
+    assert out[peak + 3] == 0
 }
