@@ -61,9 +61,8 @@ test "images resolve next to the page and videos become video tags" {
 test "tables are wrapped and aligned" {
     let h = render("| A | B |\n|---|:-:|\n| 1 | `two` |\n| 3 | 4 |\n").html
     assert h.contains("<div class=\"table\"><table>")
-    assert h.contains("<th style=\"text-align:center\">B</th>")
-    assert h.contains("<td style=\"text-align:center\"><code>two</code></td>")
-    assert h.contains("<td>3</td>")
+    assert h.contains("<th style=\"text-align:center\">B</tr>")
+    assert h.contains("<tr><td class=\"key\">1<td style=\"text-align:center\"><code>two</code></tr>")
 }
 
 test "code fences carry titles, labels and highlighted lines" {
@@ -73,9 +72,11 @@ test "code fences carry titles, labels and highlighted lines" {
     assert h.contains("<span class=\"k\">fn</span>")
 }
 
-test "tabs build their buttons from the fence labels" {
-    let h = render(":::tabs\n```sh label=npm\nnpm i\n```\n```sh label=bun\nbun add\n```\n:::\n").html
-    assert h.contains("<div class=\"tabs\"><div class=\"tablist\" role=\"tablist\"><button role=\"tab\" aria-selected=\"true\">npm</button><button role=\"tab\" aria-selected=\"false\">bun</button></div>")
+test "a fence's words may hold spaces, and a long block folds" {
+    let f = parse_info("rs title=\"my file.rs\" {2, 4-5} src=a.rs#init")
+    assert f.lang == "rs" && f.title == "my file.rs" && f.src == "a.rs#init"
+    assert f.lines == [2, 4, 5]
+    assert render("```sh\n${"ls\n".repeat(40)}```\n").html.contains("<figure class=\"code long\" data-lang=\"sh\">")
 }
 
 test "blocks nest and fenced code hides block markers" {

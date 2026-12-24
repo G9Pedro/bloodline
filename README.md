@@ -105,16 +105,16 @@ entry, newest first. The page also gets an Atom feed at `slug/feed.xml`.
 ````
 
 Code is highlighted at build time. `{2,4-5}` marks lines. `title` captions the block and
-`label` tags it.
+`label` tags it. Blocks over 32 lines fold behind a "Show all" button.
 
 **Docs compiled from the code.** `src=` fills a block from a file under `src`:
 
 ````md
-```blood src=examples/ruby/src/main.blood#region init
+```blood src=examples/ruby/src/main.blood#init
 ```
 ````
 
-The fragment is `#L10-L24`, `#L10-24` or `#region name` (the lines between `#region name` and
+The fragment is `#L10-L24`, `#L10-24` or `#name` (the lines between `#region name` and
 `#endregion`, in any comment syntax). Included code is dedented. `check` fails when the file,
 lines or region are gone, so a refactor that breaks a page fails CI instead of the reader.
 
@@ -125,7 +125,7 @@ Seven blocks, each `:::name` to `:::`, nestable:
 | Block | Does |
 |---|---|
 | `:::tabs` | code blocks as tabs, named by `label` |
-| `:::compare` | code blocks or images side by side (stacked on narrow screens) |
+| `:::compare` | code blocks or images side by side where they fit, else stacked |
 | `:::steps` | a numbered list as steps |
 | `:::files` | a nested list as a file tree |
 | `:::cards` | a list of links as cards; text after a link describes it |
@@ -158,9 +158,10 @@ else the site's. `check` warns when two pages share a title. Serve the `.md` twi
 Docs facts come from the compiler, not from an agent: `src=` includes pull real code, and
 `check` proves every link, anchor, file and include. Agents write prose and use:
 
-- `bloodline check --json`: problems as `[{"file","line","level","msg"}]`.
-- `bloodline find QUERY [--json]`: the site search, ranked, with file and heading.
-- `bloodline show PAGE`: a page as Markdown, includes filled in.
+- `bloodline check --json`: problems as `[{"file","line","fatal","msg"}]`.
+- `bloodline find QUERY [--json]`: the site search, ranked, with a link to the section and an excerpt.
+- `bloodline show`: every page with its description. `show PAGE` prints one as Markdown, includes
+  filled in, and `show PAGE#section` only that section.
 - `llms.txt`, `llms-full.txt` and the `.md` twin of every page on the live site.
 
 Run `bloodline check` in CI next to the tests.

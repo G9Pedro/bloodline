@@ -37,57 +37,24 @@ priv fn full_url(s: Site, href: str) -> str {
 /// Structured data: the site on the home page; elsewhere the article and the way to it.
 priv fn json_ld(mut o: std.bytes.Bytes, s: Site, p: Page, about: str, url: str, image: str) {
     let home = "${s.cfg.url}${s.cfg.base}"
-    let j = std.bytes.Bytes.new()
-    j.push_str("{\"@context\":\"https://schema.org\",\"@graph\":[{\"@type\":\"WebSite\",\"@id\":")
-    json_str(mut j, "$home#site")
-    json_field(mut j, "name", s.cfg.title)
-    json_field(mut j, "url", home)
-    if p.slug.is_empty() {
-        json_field(mut j, "description", about)
-        j.push_str("}]}")
-    } else {
-        j.push_str("},{\"@type\":\"TechArticle\"")
-        json_field(mut j, "headline", p.title)
-        json_field(mut j, "description", about)
-        json_field(mut j, "url", url)
-        json_field(mut j, "image", image)
-        json_field(mut j, "inLanguage", s.cfg.lang)
-        j.push_str(",\"isPartOf\":{\"@id\":")
-        json_str(mut j, "$home#site")
-        j.push_str("}},{\"@type\":\"BreadcrumbList\",\"itemListElement\":[")
-        crumb(mut j, 1, s.cfg.title, home)
-        let place: u64 = 2
+    let site = "{\"@type\":\"WebSite\",\"@id\":${quote("$home#site")},\"name\":${quote(s.cfg.title)},\"url\":${quote(home)}"
+    let graph = "$site,\"description\":${quote(about)}}"
+    if !p.slug.is_empty() {
+        let picture = if image.is_empty() { "" } else { ",\"image\":${quote(image)}" }
+        let article = "{\"@type\":\"TechArticle\",\"headline\":${quote(p.title)},\"description\":${quote(about)},\"url\":${quote(url)}$picture,\"inLanguage\":${quote(s.cfg.lang)},\"isPartOf\":{\"@id\":${quote("$home#site")}}}"
+        let trail: Vec<str> = [crumb(1, s.cfg.title, home)]
         for i in parents(s, p.slug) {
-            j.push_byte(',')
-            crumb(mut j, place, s.nav[i].label, "${s.cfg.url}${page_url(s.cfg.base, s.nav[i].slug)}")
-            place += 1
+            trail.push(crumb(trail.len() + 1, s.nav[i].label, "${s.cfg.url}${page_url(s.cfg.base, s.nav[i].slug)}"))
         }
-        j.push_byte(',')
-        crumb(mut j, place, p.title, url)
-        j.push_str("]}]}")
+        trail.push(crumb(trail.len() + 1, p.title, url))
+        graph = "$site},$article,{\"@type\":\"BreadcrumbList\",\"itemListElement\":[${std.text.join(trail, ",")}]}"
     }
     // `<` could end the script early.
-    wrap_raw(mut o, "<script type=\"application/ld+json\">", (j.to_str() ?? "").replace("<", "\\u003c"), "</script>")
+    o.push_str("<script type=\"application/ld+json\">{\"@context\":\"https://schema.org\",\"@graph\":[${graph.replace("<", "\\u003c")}]}</script>")
 }
 
-priv fn wrap_raw(mut o: std.bytes.Bytes, open: str, s: str, close: str) {
-    o.push_str(open)
-    o.push_str(s)
-    o.push_str(close)
-}
-
-/// Appends `,"key":"value"`, or nothing for an empty value.
-priv fn json_field(mut j: std.bytes.Bytes, key: str, value: str) {
-    if value.is_empty() { return }
-    j.push_str(",\"$key\":")
-    json_str(mut j, value)
-}
-
-priv fn crumb(mut j: std.bytes.Bytes, place: u64, name: str, url: str) {
-    j.push_str("{\"@type\":\"ListItem\",\"position\":$place")
-    json_field(mut j, "name", name)
-    json_field(mut j, "item", url)
-    j.push_byte('}')
+priv fn crumb(place: u64, name: str, url: str) -> str {
+    "{\"@type\":\"ListItem\",\"position\":$place,\"name\":${quote(name)},\"item\":${quote(url)}}"
 }
 
 /// The sidebar pages that page `slug` is nested under, outermost first.

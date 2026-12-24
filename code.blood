@@ -58,36 +58,31 @@ pub struct Fence {
 /// Reads a fence info string. Unknown keys are ignored.
 pub fn parse_info(info: str) -> Fence {
     let f = Fence {}
-    let n = info.len()
-    let i: u64 = 0
-    while i < n {
-        if info.byte(i) == ' ' {
-            i += 1
-            continue
+    let at: u64 = 0
+    while at < info.len() {
+        let from = at
+        // Spaces inside quotes or braces do not end a word.
+        let held = false
+        while at < info.len() && (held || info.byte(at) != ' ') {
+            let c = info.byte(at)
+            if c == '"' || c == '{' || c == '}' { held = !held }
+            at += 1
         }
-        if info.byte(i) == '{' {
-            let end = info.find_from("}", i) ?? n
-            parse_lines(info[i + 1..end], mut f.lines)
-            i = end + 1
-            continue
-        }
-        let start = i
-        while i < n && info.byte(i) != ' ' && info.byte(i) != '=' { i += 1 }
-        let key: view str = info[start..i]
-        if i == n || info.byte(i) == ' ' {
-            if f.lang.is_empty() { f.lang = key.to_owned() }
-            continue
-        }
-        let quoted = i + 1 < n && info.byte(i + 1) == '"'
-        let from = if quoted { i + 2 } else { i + 1 }
-        let to = info.find_from(if quoted { "\"" } else { " " }, from) ?? n
-        let value = info[from..to].clone()
-        i = to + 1
-        match key {
-            "title" => { f.title = value }
-            "label" => { f.label = value }
-            "src" => { f.src = value }
-            _ => {}
+        let word: view str = info[from..at]
+        at += 1
+        if word.starts_with("{") {
+            let list = info[from + 1..at - 1].clone()
+            parse_lines(list.replace("}", ""), mut f.lines)
+        } else if (try word.split_once("=")) is .Ok(pair) {
+            let value = pair.after.replace("\"", "")
+            match pair.before {
+                "title" => { f.title = value }
+                "label" => { f.label = value }
+                "src" => { f.src = value }
+                _ => {}
+            }
+        } else if f.lang.is_empty() {
+            f.lang = word.to_owned()
         }
     }
     f

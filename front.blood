@@ -14,6 +14,17 @@ pub struct Front {
     pub body: str
     /// The 1-based source line the body starts on.
     pub line: u64
+    /// Where included code moved the body: (line now, line in the source) after each include.
+    pub moved: Vec<(u64, u64)> = []
+}
+
+/// The source line of body line `line`.
+pub fn Front.source_line(f: Front, line: u64) -> u64 {
+    let at = line
+    for (now, was) in f.moved {
+        if now <= line { at = line - now + was }
+    }
+    at
 }
 
 /// Splits the frontmatter off `src`. Without a closing `---` it is all body.

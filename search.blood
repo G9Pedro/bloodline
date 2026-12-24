@@ -20,7 +20,7 @@ pub fn search(s: Site, query: str, max: u64) -> Vec<Hit> {
     if words.is_empty() { return hits }
     for i in 0..s.pages.len() {
         let title = std.text.ascii_lower_str(s.pages[i].title)
-        let titled = has_all(title, words)
+        let titled = !words.any { w => !title.contains(w) }
         for j in 0..s.pages[i].doc.sections.len() {
             let heading = std.text.ascii_lower_str(s.pages[i].doc.sections[j].title)
             let text = std.text.ascii_lower_str(s.pages[i].doc.sections[j].text)
@@ -44,9 +44,12 @@ pub fn search(s: Site, query: str, max: u64) -> Vec<Hit> {
     hits
 }
 
-priv fn has_all(s: str, words: [view str]) -> bool {
-    for w in words {
-        if !s.contains(w) { return false }
-    }
-    true
+/// Up to 200 bytes of `text` around the first word of `query` in it.
+pub fn excerpt(text: str, query: str) -> str {
+    let low = std.text.ascii_lower_str(text)
+    let at = text.len()
+    for w in std.text.ascii_lower_str(query).words_views() { at = std.num.min(at, low.find(w) ?? at) }
+    let from = if at == text.len() || at < 60 { 0 } else { text.floor_char_boundary(at - 60) }
+    let to = text.floor_char_boundary(std.num.min(from + 200, text.len()))
+    "${if from > 0 { "…" } else { "" }}${text[from..to]}${if to < text.len() { "…" } else { "" }}"
 }

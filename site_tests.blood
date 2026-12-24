@@ -115,7 +115,9 @@ test "a fence shown inside a longer fence is not an include" {
         let issues: Vec<Issue> = []
         let deps: Vec<str> = []
         let src = "````md\n```java src=Main.java\n```\n````\n"
-        assert expand_includes(split_front(src), "site/code", "a.md", mut issues, mut deps) == src
+        let f = split_front(src)
+        expand_includes(mut f, "site/code", "a.md", mut issues, mut deps)
+        assert f.body == src
         assert issues.is_empty() && deps.is_empty()
     }
 }
@@ -162,7 +164,7 @@ test "check finds broken links and thin pages" {
     assert text.contains("start/windows.md:7: error: no heading `#nope` in `start/install.md`")
     assert text.contains("start/windows.md:1: warning: no `description`")
     assert !text.contains("page is not in the sidebar")
-    assert issues_json(issues).starts_with("[{\"file\":")
+    assert std.json.encode(issues).contains("{\"file\":\"start/windows.md\",\"line\":7,\"fatal\":true,\"msg\":\"no heading")
 }
 
 test "outputs: pages, twins, llms.txt and search" {
@@ -179,15 +181,30 @@ test "outputs: pages, twins, llms.txt and search" {
     assert page.contains("<p class=\"lead\">Get the CLI.</p>")
     assert page.contains("href=\"/docs/start/windows/#path\"")
     assert page.contains("data-md=\"/docs/start/install.md\"")
-    assert files.get("start/install.md")?.starts_with("# Install\n\n> Get the CLI.\n\nRun it.")
-    assert files.get("start/windows.md")?.starts_with("# Windows\n\nNo summary")
+    assert files.get("start/install.md")?.starts_with("> All pages: https://marrowmc.com/docs/llms.txt\n\n# Install\n\n> Get the CLI.\n\nRun it.")
+    assert files.get("start/windows.md")?.contains("\n\n# Windows\n\nNo summary")
     let llms = files.get("llms.txt")?
     assert llms.contains("## Start\n\n- [Install](https://marrowmc.com/docs/start/install.md): Get the CLI.\n- [Windows](https://marrowmc.com/docs/start/windows.md)\n")
     assert files.get("llms-full.txt")?.contains("<!-- https://marrowmc.com/docs/start/install/ -->")
     let index = files.get("search.json")?
-    assert index.contains("{\"u\":\"/docs/start/install/\",\"t\":\"Install\",\"d\":\"Get the CLI.\",\"s\":[")
+    assert index.contains("{\"u\":\"/docs/start/install/\",\"t\":\"Install\",\"s\":[")
     assert index.contains("[\"path\",\"PATH\",")
     assert outputs(s, true).get("index.html")?.contains("/_bl/rev")
+}
+
+test "problems after an include keep their line in the source" {
+    provide { std.sys.MemFs } {
+        write_fixture()?
+        std.sys.write_text("site/docs/late.md", "# Late\n\n```java src=Main.java\n```\n\n[gone](gone.md)\n")?
+        assert issues_text(check_site(load("site/docs")?)).contains("late.md:6: error: link to a missing page")
+    }
+}
+
+test "an excerpt starts near the first match" {
+    let long = "word ".repeat(40)
+    assert excerpt("${long}kiln heat", "KILN").starts_with("…")
+    assert excerpt("${long}kiln heat", "KILN").ends_with("kiln heat")
+    assert excerpt("short", "x") == "short"
 }
 
 test "a changelog has an Atom feed" {
@@ -222,6 +239,8 @@ test "load reads a folder, fills includes and writes the site" {
         let install: view Page = s.pages[s.find("start/install") ?? 99]
         assert install.md.contains("void a() {}\nvoid b() {}\n```")
         assert install.md.contains("say(\"hi\");\n```")
+        assert (section_md(install, "path") ?? "").starts_with("## Path\n\n```java src=")
+        assert section_md(install, "nope").is_none()
         assert count_errors(check_site(s)) == 2
         assert write_site(s, "out")? == outputs(s, false).len() + 1
         assert std.sys.Fs.read_text("out/start/windows/index.html")?.contains("<h1>Windows</h1>")

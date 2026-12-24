@@ -2,10 +2,10 @@ namespace bloodline
 
 // Docs from code: fills fences that name `src=path`, `src=path#L3-L9` or `src=path#region x`.
 
-/// `src` with every `src=` fence filled from files under `base`. Reports what it cannot read
-/// and records the files it used.
-pub fn expand_includes(f: Front, base: str, file: str, mut issues: Vec<Issue>, mut deps: Vec<str>) -> str needs { std.sys.Fs } {
-    if !f.body.contains("src=") { return f.body.clone() }
+/// Fills every `src=` fence in the body of `f` from files under `base`. Reports what it cannot
+/// read and records the files it used.
+pub fn expand_includes(mut f: Front, base: str, file: str, mut issues: Vec<Issue>, mut deps: Vec<str>) needs { std.sys.Fs } {
+    if !f.body.contains("src=") { return }
     let out = std.bytes.Bytes.with_capacity(f.body.len() * 2)
     let scan = FenceScan {}
     let filled = false
@@ -15,46 +15,34 @@ pub fn expand_includes(f: Front, base: str, file: str, mut issues: Vec<Issue>, m
         let (end, next) = line_span(f.body, at)
         let row: view str = f.body[at..end]
         let place = scan.next(row)
+        if filled && place is .Closes { f.moved.push((f.line + std.bytes.count_byte(out, '\n'), line)) }
         // The fence's own lines give way to the file's.
         if !(filled && place is .Inside) { out.push_str(f.body[at..next]) }
         if place is .Opens {
             let info = parse_info(row[fence_info(row) ?? row.len()..])
             filled = !info.src.is_empty()
             if filled {
-                deps.push(std.path.join(base, before_hash(info.src)))
+                deps.push(std.path.join(base, split_hash(info.src).0))
                 let code = include(base, info.src) catch {
-                    std.sys.IoError { .. } => {
-                        issues.push(Issue.error(file, line, "cannot read `${info.src}`"))
-                        ""
-                    }
-                    std.Malformed { .. } => {
-                        issues.push(Issue.error(file, line, "`${info.src}` is not UTF-8"))
-                        ""
-                    }
-                    NotFound { .. } => {
-                        issues.push(Issue.error(file, line, "`${info.src}`: no such lines or region"))
-                        ""
-                    }
+                    std.sys.IoError { .. } => "\0cannot read the file",
+                    std.Malformed { .. } => "\0the file is not UTF-8",
+                    NotFound { .. } => "\0no such lines or region",
                 }
-                out.push_str(code)
-                if !code.is_empty() && !code.ends_with("\n") { out.push_byte('\n') }
+                if code.starts_with("\0") { issues.push(Issue.error(file, line, "`${info.src}`: ${code[1..]}")) } else { out.push_str(code) }
+                if !code.ends_with("\n") { out.push_byte('\n') }
             }
         }
         at = next
         line += 1
     }
-    out.to_str() ?? f.body.clone()
-}
-
-priv fn before_hash(spec: str) -> str {
-    spec[..spec.find("#") ?? spec.len()].clone()
+    f.body = out.to_str() ?? ""
 }
 
 /// The code `spec` names: a whole file, or the part after `#`.
 priv fn include(base: str, spec: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, NotFound } {
-    let path = before_hash(spec)
+    let (path, part) = split_hash(spec)
     let text = std.sys.Fs.read_text(std.path.join(base, path))?
-    if path.len() == spec.len() { text } else { pick(text, spec[path.len() + 1..])? }
+    if part.is_empty() { text } else { pick(text, part)? }
 }
 
 /// The part of `text` that `frag` names, dedented: `L3-L9`, or the inside of `#region frag`.

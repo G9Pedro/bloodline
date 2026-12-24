@@ -27,9 +27,9 @@ pub fn wrap(mut o: std.bytes.Bytes, open: str, s: [u8], close: str) {
     o.push_str(close)
 }
 
-/// Appends `s` as a JSON string.
-pub fn json_str(mut o: std.bytes.Bytes, s: str) {
-    std.json.push_str_with(mut o, s, std.json.PutStrOptions {})
+/// `s` as a JSON string.
+pub fn quote(s: str) -> str {
+    std.json.encode(s)
 }
 
 /// A URL-safe id for heading text: lowercase words joined by `-`.
@@ -51,18 +51,12 @@ pub fn slugify(s: [u8]) -> str {
 
 /// `s` with runs of whitespace folded to one space and the ends trimmed.
 pub fn squash(s: [u8]) -> str {
-    let o = std.bytes.Bytes.with_capacity(s.len())
-    let gap = false
-    for c in s {
-        if c == ' ' || c == '\n' || c == '\t' || c == '\r' {
-            gap = o.len() > 0
-        } else {
-            if gap { o.push_byte(' ') }
-            gap = false
-            o.push_byte(c)
-        }
+    let o = ""
+    for word in (std.text.from_utf8_slice(s) ?? "").words_views() {
+        if !o.is_empty() { o.push(" ") }
+        o.push(word)
     }
-    o.to_str() ?? ""
+    o
 }
 
 /// `src` with each line trimmed and blank and `//` lines dropped; `join` goes between lines.
@@ -111,4 +105,10 @@ pub fn page_url(base: str, slug: str) -> str {
 pub fn slug_of(path: str) -> str {
     let slug = path.strip_suffix(".md") ?? path.clone()
     if slug == "index" { "" } else { slug.strip_suffix("/index") ?? slug }
+}
+
+/// `a#b` as `a` and `b`; without a `#`, `b` is "".
+pub fn split_hash(s: str) -> (str, str) {
+    let at = s.find("#") ?? s.len()
+    (s[..at].clone(), s[std.num.min(at + 1, s.len())..].clone())
 }

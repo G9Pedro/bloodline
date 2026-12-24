@@ -29,9 +29,9 @@ priv enum Cmd {
         @cli.Command(value_name: "DIR", help: "The docs folder (default: . if it has bloodline.md, else docs)") root: Option<str>,
         @cli.Command(help: "Print JSON") json: bool,
     },
-    @cli.Command(help: "Print a page as Markdown, includes filled in")
+    @cli.Command(help: "Print a page, or one section of it, as Markdown; without PAGE, list the pages")
     Show {
-        @cli.Command(positional: true, value_name: "PAGE", help: "A slug or a file, such as start/install") page: str,
+        @cli.Command(positional: true, value_name: "PAGE", help: "Such as start/install or start/install.md#path") page: Option<str>,
         @cli.Command(value_name: "DIR", help: "The docs folder (default: . if it has bloodline.md, else docs)") root: Option<str>,
     },
 }
@@ -52,7 +52,7 @@ priv fn run(cmd: Cmd) -> u8 needs { std.sys.Host } {
         .Dev { port, .. } => serve(move site, port),
         .Check { json, .. } => check(site, json),
         .Find { query, json, .. } => find(site, std.text.join(query, " "), json),
-        .Show { page, .. } => show(site, page),
+        .Show { page, .. } => show(site, page ?? ""),
     }
 }
 
@@ -104,43 +104,57 @@ priv fn check(s: Site, json: bool) -> u8 needs { std.sys.Stdio } {
     let issues = check_site(s)
     let errors = count_errors(issues)
     if json {
-        say(issues_json(issues).trim())
+        say(std.json.encode(issues))
     } else {
         say("${issues_text(issues)}${s.pages.len()} pages, $errors errors, ${issues.len() - errors} warnings")
     }
     if errors > 0 { 1 } else { 0 }
 }
 
+/// A result of `find`. `at` is what `show` takes.
+@derive(std.Json)
+priv struct Found {
+    at: str
+    url: str
+    title: str
+    heading: str
+    text: str
+}
+
 priv fn find(s: Site, query: str, json: bool) -> u8 needs { std.sys.Stdio } {
-    let hits = search(s, query, 12)
-    let o = std.bytes.Bytes.new()
-    for i in 0..hits.len() {
-        let p: view Page = s.pages[hits[i].page]
-        let x: view Section = p.doc.sections[hits[i].section]
-        let at = if x.id.is_empty() { p.file.clone() } else { "${p.file}#${x.id}" }
-        let text = if x.text.len() > 160 { "${x.text[..x.text.floor_char_boundary(160)]}…" } else { x.text.clone() }
-        if json {
-            o.push_str(if i > 0 { "," } else { "" })
-            for (key, value) in [("{\"at\":", at), (",\"url\":", page_url(s.cfg.base, p.slug)), (",\"title\":", p.title.clone()), (",\"heading\":", x.title.clone()), (",\"text\":", text)] {
-                o.push_str(key)
-                json_str(mut o, value)
-            }
-            o.push_byte('}')
-        } else {
-            let heading = if x.title.is_empty() { "" } else { " › ${x.title}" }
-            o.push_str("$at  ${p.title}$heading\n    $text\n")
-        }
+    let found: Vec<Found> = []
+    for hit in search(s, query, 12) {
+        let p: view Page = s.pages[hit.page]
+        let x: view Section = p.doc.sections[hit.section]
+        let id = if x.id.is_empty() { "" } else { "#${x.id}" }
+        found.push(Found { at: "${p.file}$id", url: "${s.cfg.url}${page_url(s.cfg.base, p.slug)}$id", title: p.title.clone(), heading: x.title.clone(), text: excerpt(x.text, query) })
     }
-    let list = o.to_str() ?? ""
-    say(if json { "[$list]" } else if hits.is_empty() { "no matches" } else { list.trim() })
+    if json {
+        say(std.json.encode(found))
+    } else if found.is_empty() {
+        say("no matches")
+    }
+    if json { return 0 }
+    for f in found { say("${f.at}  ${f.title}${if f.heading.is_empty() { "" } else { " › ${f.heading}" }}\n    ${f.text}") }
     0
 }
 
+/// Prints page `name`, its part under a heading for `page#heading`, or the list of pages.
 priv fn show(s: Site, name: str) -> u8 needs { std.sys.Stdio } {
-    let .Some(i) = s.find(slug_of(name.strip_suffix("/") ?? name.clone())) else {
-        std.sys.Stdio.eprintln("bloodline: no page `$name`")
+    if name.is_empty() {
+        say(llms_txt(s, s.reading_order()).trim())
+        return 0
+    }
+    let (path, id) = split_hash(name)
+    let .Some(i) = s.find(slug_of(path.strip_suffix("/") ?? path)) else {
+        std.sys.Stdio.eprintln("bloodline: no page `$path`; `bloodline show` lists them")
         return 1
     }
-    say(twin_md(s.pages[i]).trim())
+    let text = if id.is_empty() { Option.Some(twin_md(s.pages[i])) } else { section_md(s.pages[i], id) }
+    let .Some(text) = text else {
+        std.sys.Stdio.eprintln("bloodline: no section `#$id` in `$path`; it has ${std.text.join([x.id.clone() for x in s.pages[i].doc.sections], " ").trim()}")
+        return 1
+    }
+    say(text.trim())
     0
 }

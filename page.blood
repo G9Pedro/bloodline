@@ -31,6 +31,10 @@ pub struct Section {
     pub id: str
     pub title: str
     pub text: str
+    /// 2 or 3, or 1 for the text before the first heading.
+    pub level: u64
+    /// The source line it starts on.
+    pub line: u64
 }
 
 /// One dated entry of a changelog page.
@@ -82,54 +86,34 @@ pub struct Place {
 
 priv struct Render {
     place: Place
-    dir: str
-    doc: Doc
-    out: std.bytes.Bytes
+    doc: Doc = Doc {}
+    out: std.bytes.Bytes = std.bytes.Bytes.new()
     /// The source line being rendered.
     line: u64
     /// How many `:::` blocks are open.
-    depth: u64
+    depth: u64 = 0
     /// Open quotes, innermost last: true for an alert.
-    quotes: Vec<bool>
+    quotes: Vec<bool> = []
     /// Bytes of the next paragraph an alert's title line took.
-    skip: u64
-    /// The labels of the code blocks in the current `:::tabs`.
-    labels: Vec<str>
+    skip: u64 = 0
     /// The plain text of the current search section or, inside a heading, of the heading.
-    text: std.bytes.Bytes
-    in_heading: bool
+    text: std.bytes.Bytes = std.bytes.Bytes.new()
+    in_heading: bool = false
     /// True inside `:::compare`, where alt text shows as the caption.
-    compare: bool
+    compare: bool = false
     /// True in a paragraph of nothing but images; each one is a figure.
-    figure: bool
+    figure: bool = false
     /// Open images, and the outermost one's source, title and alt text.
-    images: u64
-    src: str
-    title: str
-    alt: std.bytes.Bytes
+    images: u64 = 0
+    src: str = ""
+    title: str = ""
+    alt: std.bytes.Bytes = std.bytes.Bytes.new()
 }
 
 /// Renders the body of a page that starts on source line `line`.
 pub fn render_page(move place: Place, body: str, line: u64) -> Doc {
-    let r = Render {
-        dir: std.path.parent(place.file) ?? "",
-        place,
-        doc: Doc { sections: [Section { id: "", title: "", text: "" }] },
-        out: std.bytes.Bytes.with_capacity(body.len() * 2),
-        line,
-        depth: 0,
-        quotes: [],
-        skip: 0,
-        labels: [],
-        text: std.bytes.Bytes.new(),
-        in_heading: false,
-        compare: false,
-        figure: false,
-        images: 0,
-        src: "",
-        title: "",
-        alt: std.bytes.Bytes.new(),
-    }
+    let r = Render { place, line }
+    r.doc.sections.push(Section { id: "", title: "", text: "", level: 1, line })
     render_blocks(mut r, body, line)
     end_section(mut r)
     end_entry(mut r)
@@ -213,44 +197,23 @@ priv fn count_lines(s: str) -> u64 {
 }
 
 priv fn block(mut r: Render, o: Opener, inner: str, line: u64) {
+    let close = "</div>\n"
     match o.name {
-        "tabs" => {
-            tabs(mut r, inner, line)
-            return
-        }
         "details" => {
             wrap(mut r.out, "<details class=\"details\"><summary>", if o.arg.is_empty() { "Details" } else { o.arg }, "</summary><div>\n")
-            render_blocks(mut r, inner, line)
-            r.out.push_str("</div></details>\n")
-            return
+            close = "</div></details>\n"
         }
         "filter" => wrap(mut r.out, "<div class=\"filter\"><input type=\"search\" aria-label=\"Filter\" placeholder=\"", if o.arg.is_empty() { "Filter" } else { o.arg }, "\">\n"),
-        "compare" | "steps" | "files" | "cards" => r.out.push_str("<div class=\"${o.name}\">\n"),
+        "tabs" | "compare" | "steps" | "files" | "cards" => r.out.push_str("<div class=\"${o.name}\">\n"),
         _ => {
-            error(mut r, r.line, "unknown block `:::${o.name}`")
+            error(mut r, r.line, "unknown block `:::${o.name}`; use tabs, compare, steps, files, cards, details or filter")
             r.out.push_str("<div>\n")
         }
     }
     let outer = std.mem.replace(mut r.compare, o.name == "compare")
     render_blocks(mut r, inner, line)
     r.compare = outer
-    r.out.push_str("</div>\n")
-}
-
-/// The buttons come first but are named by the code blocks inside, so those render aside.
-priv fn tabs(mut r: Render, inner: str, line: u64) {
-    let outer = std.mem.replace(mut r.out, std.bytes.Bytes.new())
-    let outer_labels = std.mem.replace(mut r.labels, [])
-    render_blocks(mut r, inner, line)
-    let panels = std.mem.replace(mut r.out, move outer)
-    let labels = std.mem.replace(mut r.labels, move outer_labels)
-    r.out.push_str("<div class=\"tabs\"><div class=\"tablist\" role=\"tablist\">")
-    for i in 0..labels.len() {
-        wrap(mut r.out, if i == 0 { "<button role=\"tab\" aria-selected=\"true\">" } else { "<button role=\"tab\" aria-selected=\"false\">" }, labels[i], "</button>")
-    }
-    r.out.push_str("</div>")
-    r.out.push_bytes(panels)
-    r.out.push_str("</div>\n")
+    r.out.push_str(close)
 }
 
 priv fn render_markdown(mut r: Render, src: str, first: u64) {
@@ -324,17 +287,13 @@ priv fn render_batch(mut r: Render, b: md.Batch, mut inl: md.Inlines, lines: [u6
             .Para { text, .. } => {
                 let from = text.start + std.mem.replace(mut r.skip, 0)
                 if from >= text.end { continue }
-                if only_images(s[from..text.end]) {
-                    r.figure = true
-                    inl.parse(s[from..text.end]) { ev => inline(mut r, ev) }
-                    r.figure = false
-                    continue
-                }
-                let tight = md.is_tight_para(b.events, i)
-                if !tight { r.out.push_str("<p>") }
+                r.figure = only_images(s[from..text.end])
+                let open = !r.figure && !md.is_tight_para(b.events, i)
+                if open { r.out.push_str("<p>") }
                 inl.parse(s[from..text.end]) { ev => inline(mut r, ev) }
+                r.figure = false
                 r.text.push_byte('\n')
-                if !tight {
+                if open {
                     r.out.push_str("</p>\n")
                 } else if !ends_item(b.events, i + 1) {
                     r.out.push_byte('\n')
@@ -423,7 +382,7 @@ priv fn heading(mut r: Render, mut inl: md.Inlines, level: u64, raw: [u8]) {
     if !date.is_empty() { r.doc.entries[r.doc.entries.len() - 1].from = r.out.len() }
     if level == 2 || level == 3 {
         end_section(mut r)
-        r.doc.sections.push(Section { id: id.clone(), title: plain.clone(), text: "" })
+        r.doc.sections.push(Section { id: id.clone(), title: plain.clone(), text: "", level, line: r.line })
         // A changelog's contents list its entries, not the parts they share.
         if level == 2 || r.place.layout is .Doc { r.doc.toc.push(Toc { level, id, text: plain }) }
     }
@@ -490,7 +449,7 @@ priv fn show_date(date: str) -> str {
 
 priv fn table(mut r: Render, mut inl: md.Inlines, text: [u8], cols: [md.TableColumn], body: u64) {
     r.out.push_str("<div class=\"table\"><table>\n<thead><tr>")
-    for c in cols { cell(mut r, mut inl, "th", c.align, c.cell.slice(text)) }
+    for c in cols { cell(mut r, mut inl, "<th", c.align, c.cell.slice(text)) }
     r.out.push_str("</tr></thead>\n<tbody>\n")
     let spans: Vec<md.Span> = []
     let at = body
@@ -502,7 +461,8 @@ priv fn table(mut r: Render, mut inl: md.Inlines, text: [u8], cols: [md.TableCol
         r.out.push_str("<tr>")
         for k in 0..cols.len() {
             let content: [u8] = if k < spans.len() { spans[k].slice(row) } else { row[..0] }
-            cell(mut r, mut inl, "td", cols[k].align, content)
+            // A short name in the first column stays on one line.
+            cell(mut r, mut inl, if k == 0 && content.len() < 30 { "<td class=\"key\"" } else { "<td" }, cols[k].align, content)
         }
         r.out.push_str("</tr>\n")
         r.text.push_byte('\n')
@@ -511,27 +471,24 @@ priv fn table(mut r: Render, mut inl: md.Inlines, text: [u8], cols: [md.TableCol
     r.out.push_str("</tbody></table></div>\n")
 }
 
-priv fn cell(mut r: Render, mut inl: md.Inlines, tag: str, align: md.Align, text: [u8]) {
-    let style = match align {
-        .None => "",
-        .Left => " style=\"text-align:left\"",
-        .Right => " style=\"text-align:right\"",
-        .Center => " style=\"text-align:center\"",
-    }
-    r.out.push_str("<$tag$style>")
+priv fn cell(mut r: Render, mut inl: md.Inlines, open: str, align: md.Align, text: [u8]) {
+    r.out.push_str(open)
+    r.out.push_str(match align {
+        .Right => " style=\"text-align:right\">",
+        .Center => " style=\"text-align:center\">",
+        _ => ">",
+    })
     inl.parse_cell(text) { ev => inline(mut r, ev) }
-    r.out.push_str("</$tag>")
+    // No end tag: HTML closes a cell where the next one, or the row's end, begins.
     r.text.push_byte(' ')
 }
 
 priv fn code_block(mut r: Render, info: [u8], text: [u8]) {
     let f = parse_info(std.text.from_utf8_slice(info) ?? "")
     let code = std.text.from_utf8_slice(text) ?? ""
-    if f.lang.is_empty() {
-        r.out.push_str("<figure class=\"code\">")
-    } else {
-        wrap(mut r.out, "<figure class=\"code\" data-lang=\"", f.lang, "\">")
-    }
+    // A long block starts folded where scripts can open it.
+    let class = if count_lines(code) > 32 { "code long" } else { "code" }
+    wrap(mut r.out, "<figure class=\"$class\" data-lang=\"", f.lang, "\">")
     if !f.title.is_empty() || !f.label.is_empty() {
         r.out.push_str(if f.title.is_empty() { "<figcaption class=\"bare\">" } else { "<figcaption>" })
         if !f.label.is_empty() { wrap(mut r.out, "<span class=\"label\">", f.label, "</span>") }
@@ -541,7 +498,6 @@ priv fn code_block(mut r: Render, info: [u8], text: [u8]) {
     r.out.push_str("<pre><code>")
     highlight(mut r.out, f.lang, code.strip_suffix("\n") ?? code, f.lines)
     r.out.push_str("</code></pre></figure>\n")
-    r.labels.push(if !f.label.is_empty() { f.label } else if !f.title.is_empty() { f.title } else { f.lang })
 }
 
 // Inline text
@@ -661,8 +617,7 @@ priv fn media(mut r: Render) {
 priv fn link_href(mut r: Render, dest: [u8]) -> str {
     let href = std.text.from_utf8_slice(dest) ?? ""
     if href.is_empty() || has_scheme(href) { return href }
-    let parts = href.split_once("#") ?? std.text.Pair { before: href.clone(), after: "" }
-    let (path, anchor) = (parts.before, parts.after)
+    let (path, anchor) = split_hash(href)
     if path.is_empty() {
         add_ref(mut r, .Page, slug_of(r.place.file), anchor)
         return href
@@ -675,7 +630,7 @@ priv fn link_href(mut r: Render, dest: [u8]) -> str {
         return href
     }
     if !path.ends_with(".md") { return file_href(mut r, dest) }
-    let slug = slug_of(std.path.normalize(std.path.join(r.dir, path)))
+    let slug = slug_of(std.path.normalize(std.path.join(std.path.parent(r.place.file) ?? "", path)))
     add_ref(mut r, .Page, slug, anchor)
     let url = page_url(r.place.base, slug)
     if anchor.is_empty() { url } else { "$url#$anchor" }

@@ -133,8 +133,13 @@ lens.showModal();
 
 // Sets up a page: at load, and again after each swap.
 function enhance() {
-for (const f of $$('figure.code')) f.insertAdjacentHTML('beforeend', '<button class="copy" type="button" data-do="copy" aria-label="Copy code">' + icon('no', 'M9 9h11v11H9zM5 15H4V4h11v1') + icon('yes', 'm5 12 5 5L20 7') + '</button>');
-for (const t of $$('.tabs')) tab(t, 0);
+const button = '<button class="copy" type="button" data-do="copy" aria-label="Copy code">' + icon('no', 'M9 9h11v11H9zM5 15H4V4h11v1') + icon('yes', 'm5 12 5 5L20 7') + '</button>';
+for (const f of $$('figure.code')) f.insertAdjacentHTML('beforeend', button + (f.matches('.long') ? `<button class="more" type="button" data-do="more">Show all ${$('pre', f).textContent.split('\n').length} lines</button>` : ''));
+for (const t of $$('.tabs')) {
+const names = $$(':scope>figure', t).map(f => ($('.label', f) || $('figcaption', f))?.textContent || f.dataset.lang);
+t.insertAdjacentHTML('afterbegin', `<div class="tablist" role="tablist">${names.map(n => `<button type="button" role="tab">${html(n)}</button>`).join('')}</div>`);
+tab(t, 0);
+}
 for (const f of $$('.filter')) $('input', f).oninput = e => {
 const q = e.target.value.toLowerCase().trim();
 for (const row of $$('tbody tr,li', f)) row.hidden = !row.textContent.toLowerCase().includes(q);
@@ -229,6 +234,7 @@ search: () => openSearch(),
 menu: () => drawer(!root.classList.contains('nav-open')),
 side: () => save('bl-side', root.classList.toggle('side-off') ? 'off' : 'on'),
 theme: () => { save('bl-theme', root.dataset.theme = root.dataset.theme == 'light' ? 'dark' : 'light'); wake(true) },
+more: b => { b.parentNode.classList.remove('long'); b.remove() },
 copy: b => copy($('pre', b.parentNode).textContent, b, () => { b.classList.add('ok'); return () => b.classList.remove('ok') }),
 'copy-page': async b => copy(await (await fetch(b.dataset.md)).text(), b, () => { const was = b.textContent; b.textContent = 'Copied'; return () => { b.textContent = was } }),
 };
@@ -270,8 +276,8 @@ if (titled || hits.length) found.push([(titled ? 20 : 0) + (hits[0]?.[0] || 0), 
 return found.sort((a, b) => b[0] - a[0]).slice(0, 12);
 }
 function glow(text, words) {
-const any = words.map(w => html(w).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
-return html(text).replace(new RegExp(`(${any})(?![^&;]*;)`, 'gi'), '<mark>$1</mark>');
+const any = words.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+return text.split(new RegExp(`(${any})`, 'gi')).map((s, i) => i % 2 ? `<mark>${html(s)}</mark>` : html(s)).join('');
 }
 function excerpt(s, words) {
 const at = Math.min(...words.map(w => s.lowText.indexOf(w)).filter(i => i >= 0)), from = Math.max(0, at - 30);

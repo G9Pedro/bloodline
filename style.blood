@@ -101,47 +101,56 @@ h1{margin:0;font-size:32px;font-weight:600;line-height:1.2;letter-spacing:-.025e
 @keyframes rise{from{opacity:0;transform:scale(.97)}}
 .prose blockquote{margin:20px 0;padding-left:18px;border-left:1px solid var(--line);color:var(--fg2)}
 :not(pre)>code{padding:2px 5px;border-radius:4px;background:var(--muted);font:.84em var(--mono);overflow-wrap:anywhere}
-td>code,th>code{overflow-wrap:normal}
 
 // Tables and code
-.table{margin:24px 0;overflow-x:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
-table{width:100%;border-collapse:collapse;font-size:14px;line-height:22px}
-th,td{padding:10px 20px 10px 0;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
-th{color:var(--fg3);font-size:13px;font-weight:500}
-figure.code{position:relative;margin:20px 0;overflow:hidden;border:1px solid var(--line);border-radius:8px;background:var(--card)}
+.table,.code,.js .tabs,.compare:not(:has(>.shot)){margin:24px 0;overflow:hidden;border:1px solid var(--line);border-radius:8px}
+table{width:100%;border-collapse:collapse;color:var(--fg2);font-size:14px;line-height:22px;font-variant-numeric:tabular-nums}
+th,td{padding:11px 16px;border-top:1px solid var(--line);text-align:left;vertical-align:top}
+th{padding-block:8px;border:0;background:var(--card);color:var(--fg3);font-size:13px;font-weight:500;white-space:nowrap}
+td:first-child{color:var(--fg)}
+.key{white-space:nowrap}
+tbody tr:hover{background:var(--card)}
+td>code{padding:0;background:none;color:var(--fg);overflow-wrap:normal}
+.code{position:relative;background:var(--card)}
+
+// What scrolls sideways fades out on the right until its end is reached.
+@property --cut{syntax:"<length>";inherits:false;initial-value:0px}
+@keyframes cut{from{--cut:56px}95%,to{--cut:0px}}
+.table,pre{overflow-x:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent;-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - var(--cut)),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - var(--cut)),transparent);animation:cut linear both;animation-timeline:scroll(self inline)}
 .code figcaption{display:flex;align-items:center;gap:10px;height:36px;padding:0 44px 0 16px;overflow:hidden;border-bottom:1px solid var(--line);color:var(--fg2);font:12.5px var(--mono);white-space:nowrap}
 .label{color:var(--fg3);font:12.5px var(--font)}
 .bare .label{color:var(--fg2)}
-pre{max-height:620px;margin:0;padding:14px 16px;overflow:auto;color:var(--fg);font:13px/21px var(--mono);tab-size:4;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+pre{margin:0;padding:14px 16px;color:var(--fg);font:13px/21px var(--mono);tab-size:4}
+.js .long pre{max-height:500px;overflow-y:hidden}
+.more{position:absolute;right:0;bottom:0;left:0;height:88px;padding-top:44px;background:linear-gradient(transparent,var(--card) 60%);color:var(--fg2);font-size:13px;transition:color .15s}
+.more:hover{color:var(--fg)}
 pre code{font:inherit}
 .hl{display:block;margin:0 -16px;padding:0 16px;background:color-mix(in srgb,var(--fg) 6%,transparent);box-shadow:inset 1.5px 0 var(--accent)}
 .k,.d{color:var(--k)}.s{color:var(--s)}.c{color:var(--fg3)}.n{color:var(--n)}.t,.p{color:var(--t)}.a,.i{color:var(--add)}.d{color:var(--del)}
-.copy{position:absolute;top:4px;right:5px;display:grid;place-items:center;width:28px;height:28px;border-radius:5px;background:var(--card);color:var(--fg3);transition:color .15s,opacity .15s}
+.copy{position:absolute;top:10px;right:10px;display:grid;place-items:center;width:28px;height:28px;border-radius:5px;background:var(--card);color:var(--fg3);transition:color .15s,opacity .15s}
+figcaption~.copy{top:4px}
 .copy:hover{color:var(--fg)}
 .copy .ic{width:14px;height:14px}
 .copy .yes,.copy.ok .no{display:none}
 .copy.ok .yes{display:block}
-@media(hover:hover){figure.code .copy{opacity:0}
-figure.code:hover .copy,figure.code .copy:focus-visible,figure.code .copy.ok{opacity:1}}
 
 // Blocks
 .callout{--c:var(--fg2);margin:24px 0;padding:14px 18px;border:1px solid var(--line);border-radius:8px;color:var(--fg2);font-size:14.5px;line-height:23px}
 .prose .callout>*{margin:4px 0 0}
 .prose .callout>.callout-title{margin:0;color:var(--c);font-size:13px;font-weight:500}
 .tip{--c:var(--tip)}.warning{--c:var(--warn)}.caution{--c:var(--bad)}
-.tabs{margin:20px 0}
-.tablist{display:none}
-.js .tabs{overflow:hidden;border:1px solid var(--line);border-radius:8px;background:var(--card)}
-.js .tablist{display:flex;gap:20px;padding:0 16px;overflow-x:auto;border-bottom:1px solid var(--line);scrollbar-width:none}
+.js .tabs{background:var(--card)}
+.tablist{display:flex;gap:20px;padding:0 16px;overflow-x:auto;border-bottom:1px solid var(--line);scrollbar-width:none}
 .tablist button{height:36px;margin-bottom:-1px;border-bottom:1px solid transparent;color:var(--fg3);font-size:13px;white-space:nowrap;transition:color .15s}
 .tablist button:hover{color:var(--fg)}
 .tablist button[aria-selected=true]{border-color:var(--accent);color:var(--fg)}
-.js .tabs>figure{margin:0;border:0;border-radius:0}
+.js .tabs>figure,.compare>.code{margin:0;border:0;border-radius:0}
 .js .tabs .bare,.js .tabs .label{display:none}
-.compare{display:grid;gap:12px;margin:20px 0}
-.compare>figure{min-width:0;margin:0}
-@media(min-width:1360px){.compare{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
-.compare:has(>.shot){grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:16px;margin:28px 0}
+
+// Compared code shares a frame: side by side when every line fits, else one above the other.
+.compare{display:flex;flex-wrap:wrap;gap:1px;background:var(--line)}
+.compare>.code{flex:1 1 auto;max-width:100%}
+.compare:has(>.shot){display:grid;background:none;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:16px;margin:28px 0}
 .prose .compare>.shot{margin:0}
 .details{margin:20px 0;border-block:1px solid var(--line)}
 .details+.details{margin-top:-21px}
@@ -240,7 +249,8 @@ dialog.search::backdrop{background:color-mix(in srgb,var(--bg) 70%,transparent)}
 .page{margin:0}
 article{padding:32px 20px 48px}
 h1{font-size:27px}
-table:has(th:nth-child(3)){min-width:640px}
+table:has(th:nth-child(3)){min-width:760px}
+.key{white-space:normal}
 .entry{display:block}
 .entry time{position:static}
 .entry>div{padding-left:0;border:0}

@@ -13,7 +13,7 @@ pub fn outputs(s: Site, dev: bool) -> Map<str, str> {
     for at in 0..order.len() {
         let p: view Page = s.pages[order[at]]
         files.insert(if p.slug.is_empty() { "index.html" } else { "${p.slug}/index.html" }, page_html(s, order, at, look))
-        files.insert(p.file.clone(), twin_md(p))
+        files.insert(p.file.clone(), "> All pages: ${s.cfg.url}${s.cfg.base}llms.txt\n\n${twin_md(p)}")
         if feed_path(s, p) is .Some(path) { files.insert(path, feed_xml(s, p)) }
     }
     files.insert("search.json", search_json(s, order))
@@ -35,74 +35,64 @@ pub fn outputs(s: Site, dev: bool) -> Map<str, str> {
 /// Page `p` as Markdown for readers that want text: title, summary, then the body with
 /// includes filled in.
 pub fn twin_md(p: Page) -> str {
-    let o = std.bytes.Bytes.with_capacity(p.md.len() + 256)
-    let body: view str = p.md.trim_view()
-    if !body.starts_with("# ") { o.push_str("# ${p.title}\n\n") }
-    if !p.description.is_empty() { o.push_str("> ${p.description}\n\n") }
-    o.push_str(body)
-    o.push_byte('\n')
-    o.to_str() ?? ""
+    let body = p.md.trim()
+    let title = if body.starts_with("# ") { "" } else { "# ${p.title}\n\n" }
+    let about = if p.description.is_empty() { "" } else { "> ${p.description}\n\n" }
+    "$title$about$body\n"
 }
 
-/// The search index: `[{"u":url,"t":title,"d":summary,"s":[[id,heading,text]...]}]`.
+/// The part of page `p` under heading `id`, down to the next heading of its level.
+pub fn section_md(p: Page, id: str) -> Option<str> {
+    let parts: [Section] = p.doc.sections
+    let at: u64 = 0
+    while at < parts.len() && parts[at].id != id { at += 1 }
+    if at == parts.len() { return .None }
+    let next = at + 1
+    while next < parts.len() && parts[next].level > parts[at].level { next += 1 }
+    let rows = p.md.lines_views()
+    let to = if next < parts.len() { parts[next].line - p.line } else { rows.len() }
+    .Some(std.text.join([row.to_owned() for row in rows.view_of()[parts[at].line - p.line..to]], "\n").trim())
+}
+
+/// A page in the search index: its URL and title, then `[id, heading, text]` for each section.
+@derive(std.Json)
+priv struct Card {
+    u: str
+    t: str
+    s: Vec<Vec<str>>
+}
+
 priv fn search_json(s: Site, order: [u64]) -> str {
-    let o = std.bytes.Bytes.with_capacity(65536)
-    o.push_byte('[')
-    for k in 0..order.len() {
-        let p: view Page = s.pages[order[k]]
-        if k > 0 { o.push_byte(',') }
-        o.push_str("{\"u\":")
-        json_str(mut o, page_url(s.cfg.base, p.slug))
-        o.push_str(",\"t\":")
-        json_str(mut o, p.title)
-        o.push_str(",\"d\":")
-        json_str(mut o, p.description)
-        o.push_str(",\"s\":[")
-        for j in 0..p.doc.sections.len() {
-            let x: view Section = p.doc.sections[j]
-            o.push_str(if j > 0 { ",[" } else { "[" })
-            json_str(mut o, x.id)
-            o.push_byte(',')
-            json_str(mut o, x.title)
-            o.push_byte(',')
-            json_str(mut o, x.text)
-            o.push_byte(']')
-        }
-        o.push_str("]}")
+    let cards: Vec<Card> = []
+    for i in order {
+        let p: view Page = s.pages[i]
+        cards.push(Card { u: page_url(s.cfg.base, p.slug), t: p.title.clone(), s: [[x.id.clone(), x.title.clone(), x.text.clone()] for x in p.doc.sections] })
     }
-    o.push_str("]\n")
-    o.to_str() ?? "[]"
+    std.json.encode(cards)
 }
 
 /// The `llms.txt` index: every page with its summary, grouped like the sidebar.
-priv fn llms_txt(s: Site, order: [u64]) -> str {
+pub fn llms_txt(s: Site, order: [u64]) -> str {
     let at = "${s.cfg.url}${s.cfg.base}"
-    let o = std.bytes.Bytes.with_capacity(8192)
-    o.push_str("# ${s.cfg.title}\n\n")
-    if !s.cfg.description.is_empty() { o.push_str("> ${s.cfg.description}\n\n") }
-    o.push_str("Each page is also served as Markdown at the link below. All pages in one file: ${at}llms-full.txt\n")
+    let o = "# ${s.cfg.title}\n\n"
+    if !s.cfg.description.is_empty() { o.push("> ${s.cfg.description}\n\n") }
+    o.push("Every link is a page as Markdown. All pages in one file: ${at}llms-full.txt\n")
     for k in 0..order.len() {
         let p: view Page = s.pages[order[k]]
-        if k == 0 || p.group != s.pages[order[k - 1]].group {
-            o.push_str("\n## ${if p.group.is_empty() { "Other" } else { p.group }}\n\n")
+        if k == 0 && p.group.is_empty() {
+            o.push("\n")
+        } else if k == 0 || p.group != s.pages[order[k - 1]].group {
+            o.push("\n## ${if p.group.is_empty() { "Other" } else { p.group }}\n\n")
         }
-        o.push_str("- [${p.title}]($at${p.file})")
-        if !p.description.is_empty() { o.push_str(": ${p.description}") }
-        o.push_byte('\n')
+        o.push("- [${p.title}]($at${p.file})${if p.description.is_empty() { "" } else { ": ${p.description}" }}\n")
     }
-    o.to_str() ?? ""
+    o
 }
 
-/// Every page's Markdown in reading order.
+/// Every page in reading order, as one Markdown file.
 priv fn llms_full(s: Site, order: [u64]) -> str {
-    let o = std.bytes.Bytes.with_capacity(262144)
-    for k in 0..order.len() {
-        let p: view Page = s.pages[order[k]]
-        if k > 0 { o.push_str("\n---\n\n") }
-        o.push_str("<!-- ${s.cfg.url}${page_url(s.cfg.base, p.slug)} -->\n")
-        o.push_str(twin_md(p))
-    }
-    o.to_str() ?? ""
+    let pages = ["<!-- ${s.cfg.url}${page_url(s.cfg.base, s.pages[i].slug)} -->\n${twin_md(s.pages[i])}" for i in order]
+    std.text.join(pages, "\n---\n\n")
 }
 
 /// Eight hex digits that change with `s`, for file names that can be cached forever.

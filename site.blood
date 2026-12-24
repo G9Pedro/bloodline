@@ -64,8 +64,9 @@ pub struct Page {
     pub image: str
     /// The sidebar group that lists it, or "".
     pub group: str
-    /// The Markdown body, with `src=` includes filled in.
+    /// The Markdown body, with `src=` includes filled in, and the source line it starts on.
     pub md: str
+    pub line: u64
     pub doc: Doc
     pub layout: Layout
 }
@@ -92,7 +93,7 @@ pub fn load(root: str) -> Site needs { std.sys.Fs } fails { std.sys.IoError, std
     let code = std.path.join(root, site.cfg.src)
     for file in files {
         let front = split_front(std.sys.Fs.read_text(std.path.join(root, file))?)
-        front.body = expand_includes(front, code, file, mut site.issues, mut site.deps)
+        expand_includes(mut front, code, file, mut site.issues, mut site.deps)
         let shots = read_shots(mut site, file, front.body)
         add_page(mut site, file, front, move shots)
     }
@@ -143,6 +144,8 @@ pub fn add_page(mut s: Site, file: str, front: Front, move shots: Map<str, Shot>
     }
     let place = Place { file: file.clone(), base: s.cfg.base.clone(), layout, shots, public: !s.cfg.public.is_empty() }
     let doc = render_page(move place, front.body, front.line)
+    for x in mut doc.issues { x.line = front.source_line(x.line) }
+    for r in mut doc.refs { r.line = front.source_line(r.line) }
     s.issues.append_move(std.mem.replace(mut doc.issues, []))
     let title = front.get("title")
     if title.is_empty() { title = if doc.title.is_empty() { slug.clone() } else { doc.title.clone() } }
@@ -159,7 +162,7 @@ pub fn add_page(mut s: Site, file: str, front: Front, move shots: Map<str, Shot>
         }
     }
     s.by_slug.insert(slug.clone(), s.pages.len())
-    s.pages.push(Page { slug, file: file.clone(), title, description, image, group, md: front.body.clone(), doc, layout })
+    s.pages.push(Page { slug, file: file.clone(), title, description, image, group, md: front.body.clone(), line: front.line, doc, layout })
 }
 
 /// The index of page `slug`, if there is one.
@@ -182,27 +185,28 @@ pub fn Site.reading_order(s: Site) -> Vec<u64> {
 
 /// Reads the settings from `bloodline.md`. Unknown keys are ignored.
 priv fn parse_config(f: Front) -> Config {
-    let c = Config {}
+    let base = f.get("base")
+    let url = f.get("url")
+    let c = Config {
+        title: f.get("title"),
+        description: f.get("description"),
+        url: url.strip_suffix("/") ?? url,
+        base: if base.ends_with("/") { base } else { "$base/" },
+        repo: f.get("repo"),
+        edit: f.get("edit"),
+        accent: f.get("accent"),
+        logo: f.get("logo"),
+        image: f.get("image"),
+        lang: f.get("lang"),
+        public: f.get("public"),
+        src: f.get("src"),
+    }
+    if c.title.is_empty() { c.title = "Docs" }
+    if c.lang.is_empty() { c.lang = "en" }
     for m in f.meta {
-        let value = m.value.clone()
-        match m.key {
-            "title" => { c.title = value }
-            "description" => { c.description = value }
-            "url" => { c.url = value.strip_suffix("/") ?? value }
-            "base" => { c.base = if value.ends_with("/") { value } else { "$value/" } }
-            "repo" => { c.repo = value }
-            "edit" => { c.edit = value }
-            "accent" => { c.accent = value }
-            "logo" => { c.logo = value }
-            "image" => { c.image = value }
-            "lang" => { c.lang = value }
-            "public" => { c.public = value }
-            "src" => { c.src = value }
-            "css" => c.css.push(value),
-            "link" => if (try value.split_once("|")) is .Ok(pair) {
-                c.links.push(NavLink { label: pair.before.trim(), href: pair.after.trim() })
-            },
-            _ => {}
+        if m.key == "css" { c.css.push(m.value.clone()) }
+        if m.key == "link" && (try m.value.split_once("|")) is .Ok(pair) {
+            c.links.push(NavLink { label: pair.before.trim(), href: pair.after.trim() })
         }
     }
     c
