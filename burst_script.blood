@@ -483,7 +483,7 @@ this.paint(made);
 this.slow = gap > 24 && gap < 200 ? this.slow + 1 : Math.max(0, this.slow - .5);
 if (this.slow > 24) {
 this.slow = 0;
-if (w[LIMIT] > 900) w[LIMIT] = Math.round(w[LIMIT] * .75); 
+if (w[LIMIT] > 900) w[LIMIT] = Math.round(w[LIMIT] * .75);
 }
 if (this.torn && !this.button && now - this.torn > 2200 && !this.wiping) this.offer();
 if (this.wiping && now - this.wiping > 1100 || !this.torn && !this.pressure && w[SAC] < 2.7 && now - this.pushed > 1500 && !w[LIVE]) return this.clear();
