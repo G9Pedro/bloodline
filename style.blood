@@ -153,7 +153,7 @@ figcaption~.copy{top:4px}
 .js .tabs>.code{position:static}
 .js .tabs .copy{top:4px}
 @media(min-width:768px){.js .tabs figcaption:not(.bare){position:absolute;top:0;right:48px;display:block;max-width:55%;padding:0;border:0;color:var(--fg3);line-height:36px;text-overflow:ellipsis}
-.js .compare figcaption:not(.bare){right:80px}}
+.js .compare figcaption:not(.bare){right:80px;max-width:42%}}
 
 // Compared code becomes tabs, open on the last, with a button that shows the blocks side by
 // side over the page. Without scripts they stack.
