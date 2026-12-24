@@ -2,7 +2,7 @@ namespace bloodline
 
 // The page's HTML. It reads well with scripts off; `script.blood` adds the rest.
 
-priv const ICON_MENU: str = r#"<svg class="ic" viewBox="0 0 24 24"><path d="M4 8h16M4 16h16"/></svg>"#
+priv const ICON_MENU: str = r#"<svg class="ic" viewBox="0 0 24 24"><path d="M4 8h16"/><path d="M4 16h16"/></svg>"#
 priv const ICON_PANEL: str = r#"<svg class="ic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>"#
 priv const ICON_SEARCH: str = r#"<svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>"#
 priv const ICON_THEME: str = r#"<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16Z" fill="currentColor"/></svg>"#
@@ -26,7 +26,9 @@ pub fn page_html(s: Site, order: [u64], at: u64, look: Look) -> str {
     o.push_str("<body><a class=\"skip\" href=\"#bl:main\">Skip to content</a>")
     top_bar(mut o, s.cfg)
     sidebar(mut o, s, p.slug)
-    o.push_str("<div class=\"page\"><main id=\"bl:main\" tabindex=\"-1\"><article>")
+    o.push_str("<div class=\"page\"><main id=\"bl:main\" tabindex=\"-1\">")
+    contents_bar(mut o, p)
+    o.push_str("<article>")
     page_head(mut o, s, p)
     o.push_str(if p.layout is .Changelog { "<div class=\"prose log\">" } else { "<div class=\"prose\">" })
     o.push_str(p.doc.html)
@@ -87,7 +89,7 @@ priv fn sidebar(mut o: std.bytes.Bytes, s: Site, slug: str) {
     if !s.cfg.repo.is_empty() {
         wrap(mut o, "<a href=\"", s.cfg.repo, if s.cfg.repo.contains("github.com/") { "\">GitHub</a>" } else { "\">Source</a>" })
     }
-    o.push_str("<button class=\"icon\" type=\"button\" data-do=\"theme\" aria-label=\"Toggle theme\">$ICON_THEME</button></div></aside><div class=\"scrim\" data-do=\"menu\"></div>")
+    o.push_str("<button class=\"icon\" type=\"button\" data-do=\"theme\" aria-label=\"Toggle theme\">$ICON_THEME</button></div></aside>")
 }
 
 priv fn brand(mut o: std.bytes.Bytes, c: Config) {
@@ -148,7 +150,7 @@ priv fn holds(items: [NavItem], slug: str) -> bool {
     items.any { n => n.is_page(slug) }
 }
 
-/// The title block above the body, with the contents list small screens use.
+/// The title block above the body.
 priv fn page_head(mut o: std.bytes.Bytes, s: Site, p: Page) {
     o.push_str("<header>")
     if !p.group.is_empty() { wrap(mut o, "<p class=\"eyebrow\">", p.group, "</p>") }
@@ -158,13 +160,15 @@ priv fn page_head(mut o: std.bytes.Bytes, s: Site, p: Page) {
     wrap(mut o, "<div class=\"actions\"><button class=\"quiet\" type=\"button\" data-do=\"copy-page\" data-md=\"", twin, "\">Copy Markdown</button>")
     wrap(mut o, "<a class=\"quiet\" href=\"", twin, "\">View Markdown</a>")
     if feed_path(s, p) is .Some(path) { wrap(mut o, "<a class=\"quiet\" href=\"", "${s.cfg.base}$path", "\">Atom feed</a>") }
-    o.push_str("</div>")
-    if !p.doc.toc.is_empty() {
-        o.push_str("<details class=\"toc-mini\"><summary>${toc_title(p)}</summary>")
-        toc_list(mut o, p.doc.toc)
-        o.push_str("</details>")
-    }
-    o.push_str("</header>")
+    o.push_str("</div></header>")
+}
+
+/// The contents on small screens: a bar that stays put and names the section being read.
+priv fn contents_bar(mut o: std.bytes.Bytes, p: Page) {
+    if p.doc.toc.is_empty() { return }
+    o.push_str("<details class=\"toc-mini\"><summary><span>${toc_title(p)}</span></summary>")
+    toc_list(mut o, p.doc.toc)
+    o.push_str("</details>")
 }
 
 priv fn toc_title(p: Page) -> str {

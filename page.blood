@@ -449,7 +449,12 @@ priv fn show_date(date: str) -> str {
 
 priv fn table(mut r: Render, mut inl: md.Inlines, text: [u8], cols: [md.TableColumn], body: u64) {
     r.out.push_str("<div class=\"table\"><table>\n<thead><tr>")
-    for c in cols { cell(mut r, mut inl, "<th", c.align, c.cell.slice(text)) }
+    // Phones stack the cells of a row, so past two columns each carries its column's name.
+    let names: Vec<str> = []
+    for c in cols {
+        cell(mut r, mut inl, "<th", "", c.align, c.cell.slice(text))
+        names.push(if cols.len() > 2 { (std.text.from_utf8_slice(c.cell.slice(text)) ?? "").replace("`", "") } else { "" })
+    }
     r.out.push_str("</tr></thead>\n<tbody>\n")
     let spans: Vec<md.Span> = []
     let at = body
@@ -462,7 +467,7 @@ priv fn table(mut r: Render, mut inl: md.Inlines, text: [u8], cols: [md.TableCol
         for k in 0..cols.len() {
             let content: [u8] = if k < spans.len() { spans[k].slice(row) } else { row[..0] }
             // A short name in the first column stays on one line.
-            cell(mut r, mut inl, if k == 0 && content.len() < 30 { "<td class=\"key\"" } else { "<td" }, cols[k].align, content)
+            cell(mut r, mut inl, if k == 0 && content.len() < 30 { "<td class=\"key\"" } else { "<td" }, if k == 0 { "" } else { names[k] }, cols[k].align, content)
         }
         r.out.push_str("</tr>\n")
         r.text.push_byte('\n')
@@ -471,8 +476,9 @@ priv fn table(mut r: Render, mut inl: md.Inlines, text: [u8], cols: [md.TableCol
     r.out.push_str("</tbody></table></div>\n")
 }
 
-priv fn cell(mut r: Render, mut inl: md.Inlines, open: str, align: md.Align, text: [u8]) {
+priv fn cell(mut r: Render, mut inl: md.Inlines, open: str, column: str, align: md.Align, text: [u8]) {
     r.out.push_str(open)
+    if !column.is_empty() { wrap(mut r.out, " data-th=\"", column, "\"") }
     r.out.push_str(match align {
         .Right => " style=\"text-align:right\">",
         .Center => " style=\"text-align:center\">",

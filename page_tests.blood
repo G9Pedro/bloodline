@@ -63,6 +63,8 @@ test "tables are wrapped and aligned" {
     assert h.contains("<div class=\"table\"><table>")
     assert h.contains("<th style=\"text-align:center\">B</tr>")
     assert h.contains("<tr><td class=\"key\">1<td style=\"text-align:center\"><code>two</code></tr>")
+    let wide = render("| A | `B` | C |\n|---|---|---|\n| 1 | 2 | 3 |\n").html
+    assert wide.contains("<tr><td class=\"key\">1<td data-th=\"B\">2<td data-th=\"C\">3</tr>")
 }
 
 test "code fences carry titles, labels and highlighted lines" {
