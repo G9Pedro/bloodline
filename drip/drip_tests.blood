@@ -1,67 +1,60 @@
 namespace drip
 
-priv fn at_rest(from: f32, to: f32) -> Vec<f32> {
+priv fn at_rest(to: f32) -> Vec<f32> {
     let s: Vec<f32> = Vec.filled(STATE, 0.0)
-    flow(mut s, from, to, 0.0)
+    flow(mut s, 10.0, to, 0.0)
     s
 }
 
+/// The thinnest and thickest the drop gets on its way to `to`.
+priv fn swells(mut s: [f32], to: f32) -> (f32, f32) {
+    let (least, most) = (swell_of(s), swell_of(s))
+    for _ in 0..240 {
+        flow(mut s, 10.0, to, 0.016)
+        least = std.f32.min(least, swell_of(s))
+        most = std.f32.max(most, swell_of(s))
+    }
+    (least, most)
+}
+
 test "a drop at rest stays at rest" {
-    let s = at_rest(20.0, 80.0)
-    assert flow(mut s, 20.0, 80.0, 0.016) < 0.1
+    let s = at_rest(80.0)
+    assert flow(mut s, 10.0, 80.0, 0.016) < 0.1
 }
 
-test "a moving drop draws out and thins, then gathers where it was sent" {
-    let s = at_rest(10.0, 40.0)
-    let longest: f32 = 0.0
-    let thinnest = FULL
-    let motion: f32 = 0.0
-    for _ in 0..240 {
-        motion = flow(mut s, 10.0, 160.0, 0.016)
-        longest = std.f32.max(longest, s[DROP] - s[NECK])
-        thinnest = std.f32.min(thinnest, swell_of(s))
+test "a drop thins running down, swells going up, and settles the same" {
+    let s = at_rest(40.0)
+    let (thin, _) = swells(mut s, 160.0)
+    assert thin < SWELL * 0.85
+    assert std.f32.abs(s[DROP] - 160.0) < 0.1
+    assert std.f32.abs(swell_of(s) - SWELL) < 0.05
+    let (_, thick) = swells(mut s, 60.0)
+    assert thick > SWELL * 1.2
+    assert std.f32.abs(s[DROP] - 60.0) < 0.1
+    assert std.f32.abs(swell_of(s) - SWELL) < 0.05
+}
+
+test "a drop never leaves the top of the thread" {
+    let s = at_rest(160.0)
+    for _ in 0..60 {
+        flow(mut s, 10.0, 10.0, 0.016)
+        assert s[DROP] >= 10.0
+        assert s[NECK] < s[DROP]
     }
-    assert longest > ABOVE * 1.4
-    assert thinnest < FULL * 0.9
-    assert motion < 0.2
-    assert std.f32.abs(s[DROP] - 160.0) < 0.5
-    assert std.f32.abs(swell_of(s) - FULL) < 0.05
 }
 
-test "a drop running up pulls a tail, then draws it in" {
-    let s = at_rest(10.0, 160.0)
-    let longest: f32 = 0.0
-    for _ in 0..240 {
-        flow(mut s, 10.0, 60.0, 0.016)
-        longest = std.f32.max(longest, s[TAIL] - s[DROP])
-    }
-    assert longest > 15.0
-    assert s[TAIL] - s[DROP] < 0.1
-}
-
-test "the film widens no higher than where it starts" {
-    assert at_rest(20.0, 30.0)[NECK] == 20.0
-    assert at_rest(20.0, 20.0)[NECK] == 20.0 - LEAST
-}
-
-test "ends in the drop, with nothing below it, and dries above" {
-    let s = at_rest(10.0, 60.0)
+test "runs from the top to the drop, with nothing below it" {
+    let s = at_rest(60.0)
     let rows: Vec<f32> = Vec.filled(600, 0.0)
     let stops: Vec<f32> = [0.5, 10.0, 180.0]
     lay(mut rows, stops, 1.0)
     let out: Vec<u8> = Vec.filled(200 * 28 * 4, 7)
-    assert paint(mut out, mut rows, s, 28, 1.0, 0.86, 0.12, 0.23, 0.016) == 0.0
+    paint(mut out, mut rows, s, 28, 1.0, 0.86, 0.12, 0.23)
     let drop: u64 = (68 * 28 + 8) * 4
     assert out[drop + 3] == 255
     assert out[drop] > out[drop + 1]
     assert out[drop + 18 * 4 + 3] == 0
-    assert out[3] == 0
+    assert out[(20 * 28 + 8) * 4 + 3] > 0
+    for row in 0..17 { assert out[(row * 28 + 8) * 4 + 3] == 0 }
     for row in 72..200 { assert out[(row * 28 + 8) * 4 + 3] == 0 }
-    flow(mut s, 10.0, 40.0, 0.0)
-    assert paint(mut out, mut rows, s, 28, 1.0, 0.86, 0.12, 0.23, 0.016) == 0.0
-    assert out[drop + 3] == 0
-    flow(mut s, 60.0, 90.0, 0.0)
-    assert paint(mut out, mut rows, s, 28, 1.0, 0.86, 0.12, 0.23, 0.016) > 0.5
-    assert paint(mut out, mut rows, s, 28, 1.0, 0.86, 0.12, 0.23, 9.0) == 0.0
-    assert out[(38 * 28 + 8) * 4 + 3] == 0
 }

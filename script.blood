@@ -18,7 +18,7 @@ const icon = (name, path) => `<svg class="ic ${name}" viewBox="0 0 24 24"><path 
 const html = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
 // Contents: one thread runs through the headings, bending where they nest. Blood runs down it
-// from the first section in view and ends in a drop at the reading position.
+// from the top and hangs in a drop at the reading position.
 let links = [], heads = [], stops = [], mini = [], frame;
 function thread() {
 const list = $('.toc ul');
@@ -57,7 +57,7 @@ canvas.style.width = w / scale + 'px';
 canvas.style.height = h / scale + 'px';
 if (pool) e.blood_free(pool.at, pool.size);
 // One block holds the rows, the state, the stops and the pixels.
-const rows = 3 * h, state = 9, size = (rows + state + 3 * stops.length + w * h) * 4, at = e.blood_alloc(size, 16) >>> 0;
+const rows = 3 * h, state = 6, size = (rows + state + 3 * stops.length + w * h) * 4, at = e.blood_alloc(size, 16) >>> 0;
 const set = at + rows * 4, marks = set + state * 4, px = marks + stops.length * 12;
 pool = { e, at, size, w, h, scale, rows, state, set, px, ctx: canvas.getContext('2d') };
 new Float32Array(e.memory.buffer, set, state).fill(0);
@@ -82,27 +82,29 @@ awake = requestAnimationFrame(run);
 function run(now) {
 const { e, at, w, h, scale, rows, state, set, px, ctx } = pool, dt = calm.matches ? 0 : Math.max(0, now - last) / 1000;
 last = now;
-const motion = e.drip_flow(set, state, ...goal, dt), wet = e.drip_paint(px, w * h * 4, at, rows, set, state, w, scale, ...ink, dt || 9);
+const motion = e.drip_flow(set, state, stops[0][1], goal, dt);
+e.drip_paint(px, w * h * 4, at, rows, set, state, w, scale, ...ink);
 ctx.putImageData(new ImageData(new Uint8ClampedArray(e.memory.buffer, px, w * h * 4), w, h), 0, 0);
-awake = ctx.canvas.isConnected && (motion > .3 || wet > 0) ? requestAnimationFrame(run) : 0;
+awake = ctx.canvas.isConnected && motion > .1 ? requestAnimationFrame(run) : 0;
 }
 function spy() {
 if (!links.length) return;
 const tops = heads.map(h => h ? h.getBoundingClientRect().top : 1e9);
-const end = $('.prose').getBoundingClientRect().bottom;
-// The reading line slides from the top of the window to the bottom as the page scrolls.
-const part = Math.min(1, scrollY / Math.max(1, root.scrollHeight - innerHeight)), eye = innerHeight * part;
-const at = tops.findLastIndex(top => top <= eye), seen = tops.findIndex((_, i) => (tops[i + 1] ?? end) > 72);
-const first = seen < 0 ? tops.length - 1 : seen, here = Math.max(at, first);
-links.forEach((a, i) => a.classList.toggle('on', i >= first && i <= here && tops[i] < innerHeight - 40));
 // The bar on small screens names the section under it.
 const now = tops.findLastIndex(top => top <= 140), name = (links[now] || $('.toc p')).textContent, bar = $('.toc-mini span');
 if (bar.textContent != name) bar.textContent = name;
 mini.forEach((a, i) => a.classList.toggle('on', i == now));
+// The reading line slides from the top of the window to the bottom as the page scrolls. The
+// first section counts from the top of the page and the last to its end, so the drop moves
+// with every scroll.
+const part = Math.min(1, scrollY / Math.max(1, root.scrollHeight - innerHeight)), eye = innerHeight * part;
+const here = Math.max(0, tops.findLastIndex(top => top <= eye));
+const first = tops.findIndex((_, i) => !(tops[i + 1] <= 72));
+links.forEach((a, i) => a.classList.toggle('on', i >= Math.min(first, here) && i <= here));
 if (!stops.length) return;
-const start = stops[here][1], stop = stops[here + 1]?.[1] ?? stops.at(-1)[2];
-const done = Math.min(1, Math.max(0, (eye - tops[here]) / ((tops[here + 1] ?? end) - tops[here])));
-goal = [stops[first][1], start + (stop - start) * done];
+const from = here ? tops[here] : -scrollY, to = tops[here + 1] ?? root.scrollHeight - scrollY;
+const start = stops[here][1], stop = stops[here + 1]?.[1] ?? stops[here][2];
+goal = start + (stop - start) * Math.min(1, (eye - from) / (to - from));
 const rail = $('.toc');
 rail.scrollTop = (rail.scrollHeight - rail.clientHeight) * part;
 wake();

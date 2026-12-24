@@ -1,45 +1,37 @@
 namespace drip
 
-// Blood running down a thread. A thin film coats the thread from the first section in view to
-// the reading position, where it gathers in a drop. The drop runs ahead and what is behind it
-// follows, so on the way it draws out and thins, and where it stops it gathers again. Running
-// up, it pulls a tail that it draws back in, so at rest nothing is left below the drop.
+// Blood on a thread. It runs down from the top to the reading position and hangs there in a
+// drop, faint where it started. Running down, the drop draws out and thins. Going back up it
+// takes in the liquid above it and swells. Where it stops it settles, and nothing is ever
+// below it.
 //
 // Lengths are CSS pixels and times are seconds. `rows` holds three numbers for each row of
 // the canvas: where the thread is, the liquid's radius, and how strongly it shows.
 
-/// Length of a state slice: four positions, their speeds, and whether they have been placed.
-pub const STATE: u64 = 9
+/// Length of a state slice: two positions, their speeds, where the thread starts, and whether
+/// they have been placed.
+pub const STATE: u64 = 6
 /// The middle of the drop.
 priv const DROP: u64 = 0
-/// Where the film starts to widen into the drop.
+/// Where the liquid starts to widen into the drop.
 priv const NECK: u64 = 1
-/// Where the film starts.
-priv const TOP: u64 = 2
-/// Where the tail below the drop ends. At rest that is inside the drop.
-priv const TAIL: u64 = 3
-priv const SPEED: u64 = 4
-priv const PLACED: u64 = 8
+priv const SPEED: u64 = 2
+priv const TOP: u64 = 4
+priv const PLACED: u64 = 5
 
 /// Space around the thread on the canvas.
 pub const PAD: f32 = 8.0
-/// How far above the drop the film widens at rest, and when the drop pushes up into it.
-priv const ABOVE: f32 = 24.0
-priv const PUSHED: f32 = 12.0
-/// The same where the film is too short for that.
-priv const LEAST: f32 = 1.0
-/// The squared radius the drop adds, times the length it widens over. It stays the same as
-/// the drop draws out.
-priv const VOLUME: f32 = 106.0
-/// The most the drop adds to the radius.
-priv const FULL: f32 = 2.1
-/// The radius of the film, and of the tail at its end.
+/// The length of the neck at rest, at its shortest, and right below the top of the thread.
+priv const NECK_REST: f32 = 24.0
+priv const NECK_SHORT: f32 = 12.0
+priv const NECK_LEAST: f32 = 1.0
+/// What the drop adds to the radius at rest, and at most.
+priv const SWELL: f32 = 2.0
+priv const SWELL_MOST: f32 = 2.8
+/// The radius of the liquid above the drop.
 priv const FILM: f32 = 0.6
-priv const TIP: f32 = 0.7
-/// A shorter tail than this is blunter, down to a round drop.
-priv const BLUNT: f32 = 26.0
-/// The film fades in over this length.
-priv const FADE: f32 = 16.0
+/// How strongly the liquid shows at the top of the thread.
+priv const FAINT: f32 = 0.25
 priv const STEP: f32 = 0.004
 
 /// Lays the thread through `stops`, three numbers for each contents link: its x, top and
@@ -66,45 +58,34 @@ priv fn height_of(row: u64, scale: f32) -> f32 {
     (row.to_f32() + 0.5) / scale - PAD
 }
 
-/// Moves the liquid on by `dt` toward a film that starts at `from` and ends in a drop at
-/// `to`. Returns how much it is still moving. With no time, or the first time, it is put there
-/// at rest.
-pub fn flow(mut s: [f32], from: f32, to: f32, dt: f32) -> f32 {
+/// Moves the drop on by `dt` toward `to`, on a thread that starts at `top`. Returns how much
+/// it is still moving. With no time, or the first time, it is put there at rest.
+pub fn flow(mut s: [f32], top: f32, to: f32, dt: f32) -> f32 {
+    s[TOP] = top
     if dt <= 0.0 || s[PLACED] == 0.0 {
-        for i in 0..STATE { s[i] = 0.0 }
         s[DROP] = to
-        s[NECK] = neck_of(to, from, ABOVE)
-        s[TOP] = from
-        s[TAIL] = to
+        s[NECK] = neck_of(to, top, NECK_REST)
+        s[SPEED + DROP] = 0.0
+        s[SPEED + NECK] = 0.0
         s[PLACED] = 1.0
         return 0.0
     }
     let left = std.f32.min(dt, 0.05)
     while left > 0.0 {
         let time = std.f32.min(left, STEP)
-        let neck = neck_of(s[DROP], from, ABOVE)
-        let drop = s[DROP]
-        spring(mut s, DROP, to, 13.0, 0.8, time)
-        spring(mut s, NECK, neck, 10.0, 0.7, time)
-        spring(mut s, TOP, from, 9.0, 1.0, time)
-        spring(mut s, TAIL, drop, 9.0, 0.8, time)
-        s[NECK] = std.f32.min(s[NECK], neck_of(s[DROP], from, PUSHED))
-        // Going up, the drop always has film to run into.
-        s[TOP] = std.f32.min(s[TOP], std.f32.max(from, s[NECK] - FADE))
-        if s[TAIL] < s[DROP] {
-            s[TAIL] = s[DROP]
-            s[SPEED + TAIL] = std.f32.max(s[SPEED + TAIL], s[SPEED + DROP])
-        }
+        let neck = neck_of(s[DROP], top, NECK_REST)
+        spring(mut s, DROP, to, 15.0, 0.8, time)
+        spring(mut s, NECK, neck, 11.0, 0.6, time)
+        s[DROP] = std.f32.max(s[DROP], top)
+        s[NECK] = std.f32.clamp(s[NECK], top - NECK_LEAST, neck_of(s[DROP], top, NECK_SHORT))
         left -= STEP
     }
-    let motion = std.f32.abs(s[DROP] - to) + std.f32.abs(s[TOP] - from) + s[TAIL] - s[DROP]
-    for i in SPEED..PLACED { motion += std.f32.abs(s[i]) * 0.1 }
-    motion
+    std.f32.abs(s[DROP] - to) + 0.1 * (std.f32.abs(s[SPEED + DROP]) + std.f32.abs(s[SPEED + NECK]))
 }
 
-/// The film widens no higher than where it starts.
-priv fn neck_of(drop: f32, from: f32, reach: f32) -> f32 {
-    std.f32.min(drop - LEAST, std.f32.max(drop - reach, from))
+/// Where a neck of this length starts, or the top of the thread if that is nearer.
+priv fn neck_of(drop: f32, top: f32, length: f32) -> f32 {
+    std.f32.min(drop - NECK_LEAST, std.f32.max(drop - length, top))
 }
 
 priv fn spring(mut s: [f32], i: u64, goal: f32, rate: f32, damping: f32, dt: f32) {
@@ -112,14 +93,22 @@ priv fn spring(mut s: [f32], i: u64, goal: f32, rate: f32, damping: f32, dt: f32
     s[i] += s[SPEED + i] * dt
 }
 
+/// What the drop adds to the radius: less as its neck draws out, more as it shortens, so the
+/// amount of liquid stays about the same.
+priv fn swell_of(s: [f32]) -> f32 {
+    let rest = s[DROP] - neck_of(s[DROP], s[TOP], NECK_REST)
+    std.f32.min(SWELL_MOST, SWELL * std.f32.sqrt(rest / (s[DROP] - s[NECK])))
+}
+
 /// Paints the liquid as RGBA rows of `width` pixels in the accent color `red`, `green`,
-/// `blue` (0 to 1). Returns how much the liquid left behind still shows, 0 once all is dry.
-pub fn paint(mut out: [u8], mut rows: [f32], s: [f32], width: u32, scale: f32, red: f32, green: f32, blue: f32, dt: f32) -> f32 {
+/// `blue` (0 to 1).
+pub fn paint(mut out: [u8], mut rows: [f32], s: [f32], width: u32, scale: f32, red: f32, green: f32, blue: f32) {
     let count = rows.len() / 3
     let across = width.to_u64()
-    let left = coat(mut rows, s, count, scale, dt)
+    let swell = swell_of(s)
+    coat(mut rows, s, swell, count, scale)
     let middle = read(rows, 0, count, (s[DROP] + PAD) * scale - 0.5)
-    let round = FILM + swell_of(s)
+    let round = FILM + swell
     for row in 0..count {
         let here = row.to_f32()
         let below = height_of(row, scale) - s[DROP]
@@ -133,15 +122,14 @@ pub fn paint(mut out: [u8], mut rows: [f32], s: [f32], width: u32, scale: f32, r
             let away = if side < 0.0 { -std.f32.hypot(side, along) } else { std.f32.hypot(side, along) }
             let radius = read(rows, count, count, at)
             let cover = cover_of(radius - std.f32.abs(away), scale) * read(rows, 2 * count, count, at)
-            // The film ends in the drop, and the tail follows the thread below it.
-            let beside = if below > 0.0 { away } else { x - middle }
-            let drop = cover_of(inside_drop(std.f32.abs(beside), below, round, s[TAIL] - s[DROP]), scale)
+            // The drop is round where the liquid ends.
+            let drop = cover_of(round - std.f32.hypot(x - middle, below), scale)
             if drop > cover {
                 cover = drop
-                away = beside
+                away = x - middle
                 radius = round
             }
-            // A drop is slightly deeper than the film, and lit from the left.
+            // The drop is slightly deeper than the rest, and lit from the left.
             let deep = std.f32.smoothstep(0.8, 1.6, radius)
             let light = 1.0 - deep * (0.1 + 0.16 * std.f32.clamp(away / (radius + 0.01), -1.0, 1.0))
             let i = (row * across + column) * 4
@@ -151,20 +139,6 @@ pub fn paint(mut out: [u8], mut rows: [f32], s: [f32], width: u32, scale: f32, r
             out[i + 3] = byte(cover)
         }
     }
-    left
-}
-
-/// How far inside the drop a point is: a circle of radius `round` drawn out into a smaller one
-/// `tail` below it, with straight sides that touch both.
-priv fn inside_drop(x: f32, below: f32, round: f32, tail: f32) -> f32 {
-    let tip = std.f32.lerp(round, TIP, std.f32.min(1.0, tail / BLUNT))
-    let lean = (round - tip) / std.f32.max(tail, 0.01)
-    if lean >= 1.0 { return round - std.f32.hypot(x, below) }
-    let upright = std.f32.sqrt(1.0 - lean * lean)
-    let along = below * upright - x * lean
-    if along <= 0.0 { return round - std.f32.hypot(x, below) }
-    if along >= upright * tail { return tip - std.f32.hypot(x, below - tail) }
-    round - x * upright - below * lean
 }
 
 /// How much of a pixel is covered when its middle is `inside` pixels within an edge.
@@ -176,36 +150,21 @@ priv fn byte(x: f32) -> u8 {
     (std.f32.clamp(x, 0.0, 1.0) * 255.0 + 0.5).to_u8()
 }
 
-/// Works out the radius and strength of the liquid on every row. The film widens slowly at
-/// first, then fast into the drop, or in a soft shoulder when the drop pushes up into it. Rows
-/// above that it has left dry within a moment.
-priv fn coat(mut rows: [f32], s: [f32], count: u64, scale: f32, dt: f32) -> f32 {
-    let fade = std.f32.exp(-dt * 4.0)
-    let left: f32 = 0.0
-    let full = swell_of(s)
-    let hang = std.f32.smoothstep(PUSHED, ABOVE, s[DROP] - s[NECK]) * (1.0 - std.f32.smoothstep(0.0, PUSHED, s[TAIL] - s[DROP]))
+/// Works out the radius and strength of the liquid on every row. It widens slowly along the
+/// neck, then fast into the drop.
+priv fn coat(mut rows: [f32], s: [f32], swell: f32, count: u64, scale: f32) {
+    let length = std.f32.max(s[DROP] - s[TOP], 1.0)
     for row in 0..count {
         let y = height_of(row, scale)
-        if y > s[DROP] {
-            rows[count + row] = 0.0
-            rows[2 * count + row] = 0.0
-            continue
-        }
+        let wet = y >= s[TOP] && y <= s[DROP]
         let part = std.f32.clamp((y - s[NECK]) / (s[DROP] - s[NECK]), 0.0, 1.0)
-        let swell = full * std.f32.lerp(std.f32.smoothstep(0.0, 1.0, part), part * part * part, hang)
-        let strength = std.f32.max(std.f32.smoothstep(0.0, FADE, y - s[TOP]), std.f32.min(1.0, swell * 2.0))
-        let old = rows[2 * count + row] * fade
-        if old < 0.02 { old = 0.0 }
-        if old > strength { left = std.f32.max(left, old - strength) }
-        rows[count + row] = FILM + swell
-        rows[2 * count + row] = std.f32.max(strength, old)
+        rows[count + row] = if wet { FILM + swell * part * part * part } else { 0.0 }
+        rows[2 * count + row] = if wet {
+            std.f32.max(part, std.f32.lerp(FAINT, 1.0, (y - s[TOP]) / length))
+        } else {
+            0.0
+        }
     }
-    if left < 0.01 { 0.0 } else { left }
-}
-
-/// What the drop adds to the radius: less as it draws out.
-priv fn swell_of(s: [f32]) -> f32 {
-    std.f32.min(FULL, std.f32.sqrt(VOLUME / (s[TAIL] - s[NECK])))
 }
 
 /// Row values are read between rows, so slanted parts stay smooth.

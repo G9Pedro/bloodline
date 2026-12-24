@@ -9,11 +9,11 @@ pub fn export_lay(mut rows: [f32], stops: [f32], scale: f32) {
 }
 
 @export("drip_flow")
-pub fn export_flow(mut s: [f32], from: f32, to: f32, dt: f32) -> f32 {
-    flow(mut s, from, to, dt)
+pub fn export_flow(mut s: [f32], top: f32, to: f32, dt: f32) -> f32 {
+    flow(mut s, top, to, dt)
 }
 
 @export("drip_paint")
-pub fn export_paint(mut out: [u8], mut rows: [f32], s: [f32], width: u32, scale: f32, red: f32, green: f32, blue: f32, dt: f32) -> f32 {
-    paint(mut out, mut rows, s, width, scale, red, green, blue, dt)
+pub fn export_paint(mut out: [u8], mut rows: [f32], s: [f32], width: u32, scale: f32, red: f32, green: f32, blue: f32) {
+    paint(mut out, mut rows, s, width, scale, red, green, blue)
 }
