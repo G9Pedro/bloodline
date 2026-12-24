@@ -615,7 +615,8 @@ const at=this.at=e.blood_alloc(${(EAR + 257) * 4},16)>>>0;new Uint8Array(e.memor
 this.port.onmessage=({data:{steady,notes}})=>{if(steady)new Float32Array(e.memory.buffer,at,3).set(steady);for(const [what,pan,size,speed] of notes)e.burst_hear(at,${EAR},this.dice,1,what,pan,size,speed,sampleRate)}}
 process(_,[out]){const e=this.e,n=out[0].length;e.burst_render(this.at,${EAR},this.out,n*2,this.dice,1,sampleRate);const all=new Float32Array(e.memory.buffer,this.out,n*2);out[0].set(all.subarray(0,n));out[1]?.set(all.subarray(n));return true}})`;
 const sound = {
-on: (() => { try { return localStorage.getItem('hush') != '1' } catch { return true } })(),
+// Off until the reader turns it on.
+on: (() => { try { return localStorage.getItem('hush') == '0' } catch { return false } })(),
 async start() {
 if (!this.on || !now || navigator.userActivation && !navigator.userActivation.hasBeenActive) return;
 clearTimeout(this.idle);
