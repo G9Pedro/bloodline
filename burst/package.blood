@@ -1,0 +1,8 @@
+/// What happens past the end of a page: the skin that swells, and the blood behind it. Built to
+/// WebAssembly for the page script. It touches nothing outside the slices it is given.
+Package {
+    name: "burst"
+    entry: "burst"
+    caps: []
+    ffi: Ffi { symbols: ["burst_*"] }
+}

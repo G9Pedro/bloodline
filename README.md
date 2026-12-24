@@ -88,6 +88,10 @@ near. `check` fails on a missing file and warns about a missing alt text.
 - `.mp4`, `.webm` and `.mov` are silent looping clips that play while in view. If
   `NAME-poster.webp` (or `.jpg`, `.png`) sits beside one, it is the still, and the clip
   is not fetched until it is seen.
+- If `NAME-depth.webp` (or `.png`) sits beside a picture, it is its depth map: gray, with near
+  things bright. Blood that gets on the picture then goes into it: it lands on what is there,
+  runs off it and fills the scene. A model such as Depth Anything makes one, and a few KB at 512
+  pixels wide is plenty.
 - Images inside `:::compare` stand side by side, captioned by their alt text.
 - In `:::cards`, put the picture before the link: `- ![](kiln.webp) [Kiln](kiln.md)`.
 
@@ -186,6 +190,7 @@ The code is small on purpose, one job per file:
 | `theme`, `style`, `script` | the HTML, CSS and page script |
 | `picture`, `seo` | image sizes; link previews, JSON-LD and the sitemap |
 | `drip/`, `drip_wasm` | the liquid, and its WebAssembly (`drip/build.sh` rebuilds it) |
+| `burst/`, `burst_wasm`, `burst_script` | what scrolling past the end of a page does: the blood, the inside of pictures (`room`) and the sound, their WebAssembly (`burst/build.sh` rebuilds it), and what draws and plays them |
 | `build`, `feed`, `search` | the output files, the Atom feed and `find` |
 | `check` | the problems `check` reports |
 | `serve` | the dev server |

@@ -1,0 +1,657 @@
+namespace bloodline
+
+// What scrolling past the end of a page does: the drop at the end of the contents thread swells,
+// tears, and bleeds across the page. `burst/` moves the blood; this draws it, tells it what is on
+// the page, and knocks those things about when they are hit. `script.blood` loads it the first
+// time a reader pushes on, so until then it costs nothing.
+
+/// The module, after `const WASM`. Lines starting with `//` are dropped from the build.
+pub const BURST_JS: str = r#"
+const d = document, root = d.documentElement;
+const $$ = (s, e = d) => [...e.querySelectorAll(s)];
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+
+// Places in `world`, as in `burst/burst.blood`.
+const WIDE = 0, TALL = 1, MOUTH_X = 2, MOUTH_Y = 3, REACHES = 4, PRESSURE = 5, TORN = 6, PX = 7, PY = 8, PVX = 9, PVY = 10, HELD = 11, CLOCK = 12, THUMP = 14, LIVE = 15, LIMIT = 16, WIPED = 18, MOTION = 19, SAC = 20, SAC_X = 21, SAC_Y = 22, FORCE = 26, SWIRL = 27, CEILING = 32, WAS_X = 33, WAS_Y = 34, LOAD = 35, SLAP = 36, STYLE = 37, BEAT = 13;
+const DROP = 12, MARK = 12, MARKS = 2048, SOLID = 8, SOLIDS = 200, NOTES = 1 + 64 * 4;
+// Places in a room, as in `burst/room.blood`, and what there is to hear, as in `burst/sound.blood`.
+const ROOMS = 3, ROOM = 36872, HEADER = 8, COLUMNS = 256, ROWS = 144, HORIZON = 4, FOCAL = 5, LEVEL = 6;
+const BEATS = 4, TEARS = 5, EAR = 8736;
+
+const HEAD = '#version 300 es\nprecision highp float;precision highp int;\n';
+const HASH = 'float hash(float n){return fract(sin(n)*43758.5453);}\nfloat noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);float n=i.x+i.y*57.;return mix(mix(hash(n),hash(n+1.),f.x),mix(hash(n+57.),hash(n+58.),f.x),f.y);}\n';
+const FULL = HEAD + 'out vec2 uv;void main(){uv=vec2(gl_VertexID&1,gl_VertexID>>1)*2.;gl_Position=vec4(uv*2.-1.,0.,1.);}';
+
+// Drops as soft hills that add up to one surface. No two are the same size, and fast ones are
+// drawn out into strings.
+const DROP_VS = HEAD + `layout(location=0)in vec3 at;layout(location=1)in vec3 speed;layout(location=2)in vec4 kind;
+uniform vec2 size;out vec2 p;flat out float mass,tail,within;
+void main(){p=vec2(gl_VertexID&1,gl_VertexID>>1)*2.-1.;
+float v=length(speed.xy),r=kind.x,odd=fract(kind.w*7.31);vec2 along=v>1.?speed.xy/v:vec2(0.,1.);float draw=1.;mass=1.;tail=0.;within=0.;
+if(kind.y<1.5){r*=mix(.34,1.04,odd*odd);draw=1.+min(v/1100.,.9);mass=1.15;tail=min(v/500.,1.)*(.6+1.4*fract(kind.w*3.7));}
+else if(kind.y<2.5){r=r*1.5+1.2;draw=1.+min(v/600.,1.8);mass=1.5;tail=1.2;}
+else if(kind.y<3.5){r=0.;}
+else if(kind.y<4.5){r*=1.9;along=vec2(0.,1.);draw=1.5;mass=1.5;}
+// Inside a picture; what is behind something is not seen.
+else if(kind.y<5.5){r=r*1.4+.7;draw=1.+min(v*.25,1.4);mass=1.4;tail=1.;within=1.;}
+else r=0.;
+vec2 q=along*p.x*r*draw+vec2(-along.y,along.x)*p.y*r/sqrt(draw);
+vec2 c=(at.xy+q)/size*2.-1.;gl_Position=vec4(c.x,-c.y,0.,1.);}`;
+const DROP_FS = HEAD + 'in vec2 p;flat in float mass,tail,within;out vec4 o;void main(){vec2 q=vec2(p.x,p.y*(1.+tail*max(0.,.35-p.x)));float k=1.-dot(q,q);if(k<=0.)discard;k*=k*mass;o=vec4(k*(1.-within),k*within,0.,1.);}';
+
+// What a drop leaves. `burst/` works out its size, stretch, spines and beads from how it hit;
+// this gives it an edge.
+const MARK_VS = HEAD + `layout(location=0)in vec4 at;layout(location=1)in vec4 way;layout(location=2)in vec4 how;
+uniform vec2 size;out vec2 p;flat out vec4 w;flat out vec4 hit;flat out float draw;
+void main(){p=(vec2(gl_VertexID&1,gl_VertexID>>1)*2.-1.)*(way.z<0.?1.6:1.7+how.y);w=way;hit=how;draw=way.z<0.||way.w<0.?at.w:min(at.w,1.7);
+vec2 a=way.xy,q=a*p.x*at.z*draw+vec2(-a.y,a.x)*p.y*at.z;
+vec2 c=(at.xy+q)/size*2.-1.;gl_Position=vec4(c.x,-c.y,0.,1.);}`;
+const MARK_FS = HEAD + HASH + `in vec2 p;flat in vec4 w;flat in vec4 hit;flat in float draw;uniform float now;uniform sampler2D deep;uniform vec2 size;out vec4 o;
+void main(){float h,l=length(p);
+if(w.z<0.)h=1.-smoothstep(.45,1.5,l);
+else{float s=w.z*91.7,rough=w.w<0.?.6:hit.w,graze=smoothstep(1.4,3.6,draw);
+// Coming in flat, it tapers to a tail ahead.
+vec2 q=vec2(p.x,p.y*(1.+graze*1.5*max(0.,p.x+.2)));l=length(q);
+float a=atan(q.y,q.x),turn=a/6.28318+.5,n=max(5.,floor(hit.x)),k=floor(turn*n),f=fract(turn*n)-.5-(hash(k*1.7+s)-.5)*.3;
+float ahead=mix(1.,.15+.85*smoothstep(-.2,1.,q.x/max(l,.01)),graze),odd=hash(k+s),far=hit.y*.45*odd*odd*ahead*smoothstep(1.,4.,hit.x);
+float edge=.95+(.03+.1*rough)*(sin(a*floor(2.+4.*hash(s*1.3))+s)+.6*sin(a*floor(4.+5.*hash(s*2.1))+s*2.)+.45*rough*sin(a*13.+s*3.))+far*pow(max(0.,1.-abs(f)*mix(2.6,5.,odd)),3.);
+// Not all are blobs: some are squares, stars, clusters or rings.
+float shape=hash(s*3.7),part=hash(s*5.3)*6.28;
+if(shape>.45&&shape<=.6)l=max(abs(q.x*cos(part)+q.y*sin(part)),abs(q.y*cos(part)-q.x*sin(part)))*1.15;
+else if(shape>.6&&shape<=.76)edge=.5+.6*pow(.5+.5*cos(a*floor(4.+3.*hash(s*7.9))+part),2.);
+else if(shape>.76&&shape<=.9){l=length(q)*1.8;for(float i=0.;i<4.;i++){float turn2=part+i*(1.3+hash(s+i)*.7);l=min(l,length(q-vec2(cos(turn2),sin(turn2))*(.55+.35*hash(s*2.+i)))/(.2+.28*hash(s*4.+i)));}}
+else if(shape>.9)l=.55+abs(length(q)-.72)*2.4;
+h=(1.-smoothstep(edge-.24,edge+.1,l))*(.72+.5*max(0.,1.-l*l)+.25*exp(-pow((l-edge+.3)*5.,2.)));
+for(float i=0.;i<3.;i++){float z=k*7.3+s+i*31.7,r=1.1+pow(hash(z),1.4)*(.4+hit.y)*ahead,b=(.03+.12*pow(hash(z*1.9),3.))*(1.25-.25*i),side=(f+(hash(z*2.7)-.5)*.4)/n*6.28318*l;
+if(hash(z*3.3)<hit.z*.8)h=max(h,.95*(1.-smoothstep(b*.55,b*1.3,length(vec2((l-r)*.6,side)))));}}
+// In a picture it stays on what it hit: nothing nearer or farther gets any.
+if(w.w<0.&&abs(texture(deep,gl_FragCoord.xy/vec2(textureSize(deep,0))).r-hit.w)>hit.w*.2+.004)discard;
+h*=abs(w.w);if(h<.02)discard;o=w.w<0.?vec4(0.,0.,h,0.):vec4(h,now,0.,w.z<0.?.5:fract(w.z*13.7));}`;
+
+// Lays a picture, or its depth map, out where it is on the page.
+const PLACE_VS = HEAD + `uniform vec2 size;uniform vec4 box;out vec2 uv;void main(){uv=vec2(gl_VertexID&1,gl_VertexID>>1);vec2 c=mix(box.xy,box.zw,uv)/size*2.-1.;gl_Position=vec4(c.x,-c.y,0.,1.);}`;
+const PLACE_FS = HEAD + `in vec2 uv;uniform sampler2D from;out vec4 o;void main(){o=vec4(texture(from,uv).rgb,1.);}`;
+
+// Rubs stains along the pointer's way since the last frame, in ridges like a fingertip's. What is
+// rubbed is wet again. Also clears what has been wiped.
+const SMEAR_FS = HEAD + HASH + `in vec2 uv;uniform sampler2D stain;uniform vec2 size,hand,was;uniform float now,wiped,held;out vec4 o;
+void main(){vec2 p=vec2(uv.x,1.-uv.y)*size,way=hand-was;float far=length(way),R=mix(17.,30.,held);vec4 here=texture(stain,uv);o=here;
+if(far>.4){vec2 dir=way/far,q=p-was;float t=clamp(dot(q,dir),0.,far),d=length(q-dir*t),near=1.-smoothstep(R*.45,R,d);
+if(near>0.){float ridge=.65+.35*noise(vec2(dot(q,vec2(-dir.y,dir.x))*.55,3.)),reach=min(far*1.7,90.)*near*ridge,sum=0.,when=here.g;
+for(float i=1.;i<9.;i++){vec2 b=p-dir*reach*i/8.;vec4 s=texture(stain,vec2(b.x,size.y-b.y)/size);sum+=s.r;when=max(when,s.g);}
+float dry=smoothstep(6.,20.,now-when),r=mix(here.r,sum/8.*.99,near*mix(.95,.6,dry));
+o=vec4(r,mix(when,now,near*.7),here.b,here.a);}}
+if(p.y<wiped+14.*sin(p.x*.021)+6.*sin(p.x*.07))o=vec4(0.);}`;
+
+// Puts it all on the page. The sac is part of the same surface, but light gets through it.
+const SHOW_FS = HEAD + HASH + `in vec2 uv;out vec4 o;
+uniform sampler2D field,stain,deep,view;uniform vec2 size,mouth,hand;uniform vec4 room[6];uniform float wiped;uniform vec3 sac;uniform float now,pressure,torn,thump;uniform vec3 accent;
+float bag(vec2 p){vec2 q=p-sac.xy;float r=sac.z;if(abs(q.x)>r*1.4+6.||q.y>r*1.4+4.||q.y<-r*3.-30.)return 0.;
+float a=atan(q.y,q.x),rr=r*(1.06+.035*sin(a*3.+now*1.7)+.025*sin(a*5.-now*2.3));q.y*=q.y<0.?.84:1.;
+float v=2.6*pow(max(0.,1.-sqrt(dot(q*q,q*q))/(rr*rr)),.7);
+vec2 top=mouth-vec2(0.,8.+r*.9),way=sac.xy-top;float t=clamp(dot(p-top,way)/dot(way,way),0.,1.),wide=mix(.8,max(1.,r*.5),t*t);
+float d=length(p-top-way*t)/wide;return v+1.2*exp(-d*d);}
+// Everything is drawn in a few flat reds, like a texture in a game. The canvas has one pixel for
+// each block, `unit` wide on the page, so it all sits on one grid.
+const float FULL=.46;
+uniform float unit;
+float speck(vec2 p){vec2 c=floor(p/unit);return hash(c.x*1.31+c.y*57.7);}
+float body(vec2 p){vec2 at=vec2(p.x,size.y-p.y)/size;return texture(field,at).r+texture(stain,at).r+bag(p);}
+vec3 red(float tone){return accent*(tone>2.5?vec3(1.25,1.5,1.45):tone>1.5?vec3(.95,.8,.8):tone>.5?vec3(.66,.5,.52):vec3(.4,.27,.3));}
+vec3 seen(vec2 p,float lod){vec4 c=textureLod(view,vec2(p.x,size.y-p.y)/size,lod);return pow(c.rgb/max(c.a,.05),vec3(2.2));}
+float within(vec2 p){vec2 at=vec2(p.x,size.y-p.y)/size;return texture(stain,at).b+texture(field,at).g;}
+// What is inside a picture: blocks of it on the things there, in their light, and what stands on
+// the floor, which mirrors the scene in bands.
+vec4 inner(vec2 p){for(int i=0;i<3;i++){vec4 b=room[i*2],c=room[i*2+1];
+if(c.y<=0.||p.x<b.x||p.x>b.z||p.y<b.y||p.y>b.w||p.y<wiped)continue;
+vec2 s=p,up=vec2(0.,unit);float q=textureLod(deep,vec2(p.x,size.y-p.y)/size,0.).r,f=c.y,under=p.y-c.x,a=0.;vec3 around=seen(s,4.),col=vec3(0.);
+float light=.3+2.4*(dot(around,vec3(.3,.5,.2))+.5*dot(seen(s,2.),vec3(.3,.5,.2)));
+if(within(s)>FULL){a=1.;float tone=within(s-up)<=FULL?3.:within(s+up)<=FULL?.0:speck(s)>.7?1.:2.;col=red(tone)*min(light,1.1);}
+if(c.z>.002&&under>1.){float near=under/f,far=max(1.,s.y-c.x)/f;vec2 w=vec2((s.x-(b.x+b.z)*.5)/f,1.)/far;
+// It gathers in puddles first, and then they join.
+float deepness=c.z*1.5-.1*(noise(w*1.1)*.6+noise(w*2.9+4.)*.4)*(1.-smoothstep(.08,.24,c.z)),over=near/max(.3,1.-deepness)/max(q,1e-4)-1.;
+if(deepness>0.&&over>.012){vec2 way=(s-hand)*vec2(1.,min(8.,.7/far)),r=vec2(noise(w*vec2(5.,2.)+now*.55),noise(w*vec2(5.,2.)+9.-now*.45))-.5;float d=length(way);
+r+=way/max(d,1.)*sin(d*.22-now*10.)*exp(-d*.014)*.7*step(b.x,hand.x)*step(hand.x,b.z)*step(c.x,hand.y)*step(hand.y,b.w);
+vec2 m=clamp(vec2(s.x+r.x*(14.+90.*far),c.x-(s.y-c.x)*.92+r.y*(10.+80.*far)),b.xy+3.,b.zw-3.);
+float shine=dot(seen(m,1.5),vec3(.3,.5,.2)),band=floor(clamp(shine*2.6+r.x*.35,0.,.99)*4.);
+col=over<.035?red(3.)*min(light,1.):red(band)*mix(1.,min(light,1.1),.6);a=.94;}}
+col=mix(col,around,.35*(1.-smoothstep(.02,.13,q)));
+vec2 corner=max(vec2(0.),abs(p-(b.xy+b.zw)*.5)-(b.zw-b.xy)*.5+8.);a*=step(length(corner),8.);
+return vec4(pow(clamp(col,0.,1.),vec3(1./2.2))*a,a);}return vec4(0.);}
+void main(){vec2 p=vec2(uv.x,1.-uv.y)*size;float all=body(p);vec4 back=inner(p);o=back;
+if(all<FULL)return;
+vec2 up=vec2(0.,unit),side=vec2(unit,0.),low=vec2(p.x,size.y-p.y)/size;
+float held=bag(p),in_sac=step(.3,held),fresh=max(in_sac,step(.2,texture(field,low).r));
+// It dries one block at a time, not in a fade.
+float dry=step(14.,(now-texture(stain,low).g)*(1.-fresh)+9.*speck(p));
+// Lit from the top left: light on the upper rim, dark on the lower one, and specks between.
+float tone=body(p-up)<FULL||body(p-side)<FULL?3.:body(p+up)<FULL||body(p+side)<FULL?0.:speck(p)>.78?1.:2.;
+if(in_sac>0.){vec2 q=(p-sac.xy)/max(sac.z,1.);
+if(sac.z>7.){float lit=-q.x*.5-q.y+.35*thump*pressure;tone=lit>.75?3.:lit>-.35?2.:lit>-.85?1.:0.;
+// Two bright blocks make it look like jelly.
+if(abs(q.x+.38)<.2&&abs(q.y+.42)<.2)tone=4.;}}
+vec3 col=tone>3.5?mix(accent,vec3(1.),.75):red(tone);
+// Each splat has its own shade.
+float own=texture(stain,low).a*(1.-in_sac);if(own>0.)col*=own<.3?vec3(.72,.6,.72):own<.62?vec3(1.):own<.84?vec3(1.12,1.9,1.35):vec3(1.2,3.,1.);
+col=mix(col,red(speck(p)>.6?0.:1.),dry*.8);
+// Old stains let the words through.
+float a=mix(.96,.5,dry);
+o=vec4(pow(clamp(col,0.,1.),vec3(1./2.2))*a,a)+back*(1.-a);}`;
+
+function program(gl, vs, fs) {
+const p = gl.createProgram();
+for (const [type, text] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+const s = gl.createShader(type);
+gl.shaderSource(s, text);
+gl.compileShader(s);
+gl.attachShader(p, s);
+}
+gl.linkProgram(p);
+if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw Error(gl.getAttachedShaders(p).map(s => gl.getShaderInfoLog(s)).join('') || gl.getProgramInfoLog(p));
+const at = {};
+for (let i = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i--;) { const { name } = gl.getActiveUniform(p, i); at[name] = gl.getUniformLocation(p, name) }
+return { p, at };
+}
+
+// The canvas lies over the end of the page, as part of the page, so what lands on it scrolls with
+// the words it landed on. It reaches about as far up as blood can fly.
+class Gore {
+constructor(e, source) {
+this.e = e;
+this.source = source;
+const box = this.box = d.createElement('div'), canvas = this.canvas = d.createElement('canvas');
+box.className = 'gore';
+box.ariaHidden = 'true';
+box.append(canvas);
+const gl = this.gl = canvas.getContext('webgl2', { alpha: true, antialias: false, depth: false });
+if (!gl || !(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'))) throw Error('no float targets');
+gl.getExtension('EXT_float_blend');
+this.drop = program(gl, DROP_VS, DROP_FS);
+this.mark = program(gl, MARK_VS, MARK_FS);
+this.smear = program(gl, FULL, SMEAR_FS);
+this.show = program(gl, FULL, SHOW_FS);
+this.place = program(gl, PLACE_VS, PLACE_FS);
+// A block is a whole number of screen pixels wide, and the grid starts at the corner of the last
+// picture, so that blocks in it end where it does.
+const dpr = devicePixelRatio, unit = this.unit = Math.max(1, Math.round(4 * dpr)) / dpr, snap = v => Math.round(v * dpr) / dpr;
+const page = this.page = root.clientWidth, high = Math.floor(d.body.getBoundingClientRect().height * dpr) / dpr, from = snap(Math.max(0, high - innerHeight - 750));
+const r = $$('.prose .shot img').at(-1)?.getBoundingClientRect(), back = v => { const over = v % unit; return over > .01 && unit - over > .01 ? over - unit : 0 };
+const left = snap(r?.width ? back(snap(r.left)) : 0), top = snap(r?.width ? back(snap(r.top + scrollY) - from) : 0);
+const columns = canvas.width = Math.ceil((page - left) / unit - .01), rows = canvas.height = Math.ceil((high - from - top) / unit - .01);
+const wide = this.wide = columns * unit, tall = this.tall = rows * unit, W = this.W = Math.ceil(wide), H = this.H = Math.ceil(tall);
+box.style.cssText = `top:${from}px;height:${high - from}px`;
+canvas.style.cssText = `left:${left}px;top:${top}px;width:${wide}px;height:${tall}px`;
+this.limit = wide < 768 ? 1300 : 2600;
+// One block of memory: the drops, their grid, the marks, the state and the solids.
+const cells = (Math.floor(wide / 15) + 2) * (Math.floor(tall / 15) + 2), parts = { drops: this.limit * DROP, heads: cells, soak: cells, next: this.limit, marks: MARKS * MARK, world: 38, dice: 1, solids: SOLIDS * SOLID, rooms: ROOMS * ROOM, notes: NOTES };
+let size = 0;
+this.at = {};
+for (const k in parts) { this.at[k] = size; size += parts[k] * 4 }
+this.size = size;
+this.base = e.blood_alloc(size, 16) >>> 0;
+for (const k in parts) this.at[k] += this.base;
+this.parts = parts;
+new Uint8Array(e.memory.buffer, this.base, size).fill(0);
+new Uint32Array(e.memory.buffer, this.at.dice, 1)[0] = 1 + Math.random() * 2e9;
+const w = this.world();
+w[WIDE] = wide; w[TALL] = tall; w[SAC] = 2.6; w[TORN] = -1; w[LIMIT] = this.limit; w[PY] = -9999; w[CEILING] = from > 0 ? 150 : 0;
+// Every page bleeds its own way: its address picks these numbers. The pattern moves on each time.
+let seed = 2166136261;
+for (const c of location.pathname) seed = Math.imul(seed ^ c.charCodeAt(), 16777619);
+for (let i = 0; i < 5; i++) { seed = Math.imul(seed ^ seed >>> 15, 2246822519) + 0x6d2b79f5 | 0; w[SWIRL + i] = ((seed ^ seed >>> 13) >>> 0) / 2 ** 31 - 1 }
+w[STYLE] = ((seed >>> 0) + bursts) % 6;
+
+const texture = (w, h, inner, format, type, smooth) => {
+const t = gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D, t);
+gl.texImage2D(gl.TEXTURE_2D, 0, inner, w, h, 0, format, type, null);
+for (const k of ['MIN', 'MAG']) gl.texParameteri(gl.TEXTURE_2D, gl[`TEXTURE_${k}_FILTER`], smooth ? gl.LINEAR : gl.NEAREST);
+for (const k of 'ST') gl.texParameteri(gl.TEXTURE_2D, gl[`TEXTURE_WRAP_${k}`], gl.CLAMP_TO_EDGE);
+return t;
+};
+const target = byte => {
+const t = byte ? texture(W, H, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, true) : texture(W, H, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, true), f = gl.createFramebuffer();
+gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+gl.clearColor(0, 0, 0, 0);
+gl.clear(gl.COLOR_BUFFER_BIT);
+return { t, f };
+};
+this.field = target();
+this.stain = target();
+this.spare = target();
+this.deep = target();
+this.scene = target(true);
+this.texture = texture;
+const layout = (stride, ...sets) => {
+const vao = gl.createVertexArray(), buffer = gl.createBuffer();
+gl.bindVertexArray(vao);
+gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+sets.forEach(([n, from], i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, stride * 4, from * 4); gl.vertexAttribDivisor(i, 1) });
+return { vao, buffer };
+};
+this.dropped = layout(DROP, [3, 0], [3, 3], [4, 6]);
+this.marked = layout(MARK, [4, 0], [4, 4], [4, 8]);
+this.none = gl.createVertexArray();
+
+this.pressure = 0;
+this.pushed = 0;
+this.flow = 0;
+this.hand = { x: 0, y: -9999, vx: 0, vy: 0, held: 0, at: 0 };
+this.slow = 0;
+this.quiet = 0;
+this.things = [];
+this.notes = [];
+d.body.append(box);
+root.classList.add('gory');
+this.aim();
+this.measure();
+this.rooms = 0;
+this.furnish();
+const stop = this.stop = new AbortController(), on = (type, fn, more) => addEventListener(type, fn, { signal: stop.signal, passive: true, ...more });
+on('pointermove', e => this.point(e));
+on('pointerdown', e => this.press(e));
+// Scrolling moves the page under the pointer, which is no stroke.
+on('scroll', () => { const h = this.hand, y = this.canvas.getBoundingClientRect().top; if (h.at) { h.y = h.client - y; h.vx = h.vy = 0; const w = this.world(); w[WAS_Y] = this.wasY = h.y } });
+for (const type of ['pointerup', 'pointercancel', 'blur']) on(type, () => { this.hand.held = 0 });
+// Blood on a picture splashes when it is clicked, instead of the picture opening.
+on('click', e => { if (this.torn && !this.wiping && e.target.matches?.('.shot img')) { e.preventDefault(); e.stopImmediatePropagation() } }, { capture: true, passive: false });
+on('selectstart', e => { if (this.hand.held && this.gathers) e.preventDefault() }, { passive: false });
+on('keydown', e => { if (e.key == 'Escape' && !d.querySelector('dialog[open]')) this.wipe() });
+on('resize', () => { if (root.clientWidth != this.page || devicePixelRatio != dpr) this.clear() });
+on('visibilitychange', () => { this.last = performance.now() });
+canvas.addEventListener('webglcontextlost', () => this.clear(), { signal: stop.signal });
+this.tint();
+}
+// Views go stale when the module's memory grows, so they are made on use.
+view(name, n = this.parts[name]) { return new Float32Array(this.e.memory.buffer, this.at[name], n) }
+world() { return this.view('world') }
+
+tint() {
+const c = d.createElement('canvas').getContext('2d', { willReadFrequently: true }), style = getComputedStyle(this.canvas);
+const read = color => { c.fillStyle = color; c.fillRect(0, 0, 1, 1); return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3).map(v => (v / 255) ** 2.2) };
+this.accent = read(style.color);
+}
+
+// Puts the sac at the end of the thread, which follows the reader.
+aim() {
+const at = this.source(), box = this.canvas.getBoundingClientRect(), w = this.world();
+if (!at) return;
+w[MOUTH_X] = at.x - box.left;
+w[MOUTH_Y] = at.y - box.top;
+const side = w[MOUTH_X] > this.wide / 2 ? w[MOUTH_X] : this.wide - w[MOUTH_X];
+w[REACHES] = clamp(side * .82, 260, 1150);
+}
+// Tells the blood what is on the page. Pictures, code and tables are solid. A line of words
+// catches some of the drops and lets the rest through.
+measure() {
+const box = this.canvas.getBoundingClientRect(), list = [], things = [];
+const add = (el, l, t, r, b, hold, rough) => {
+if (list.length >= SOLIDS || b < box.top + 4 || t > box.bottom - 6 || r - l < 4) return;
+let thing = things.find(x => x.el == el);
+if (!thing) things.push(thing = { el, at: [clamp(this.wide, l, r) - box.left, (t + b) / 2 - box.top], x: 0, y: 0, vx: 0, vy: 0, light: Math.min(1, 300 / (r - l)) });
+list.push([l - box.left, t - box.top, r - box.left, b - box.top, hold, 0, 0, rough]);
+this.owner[list.length - 1] = thing;
+};
+this.owner = [];
+for (const el of $$('.prose :is(.code:not(.tabs .code),.tabs,.table,.callout,.files,.shot img,.shot video)')) {
+const r = el.getBoundingClientRect();
+if (!r.width) continue;
+add(el.closest('.shot') || el, r.left, r.top, r.right, r.bottom, 1, el.matches('img,video') ? .05 : .35);
+}
+const range = d.createRange();
+for (const el of $$('.prose :is(h2,h3,h4,p,li),.pager a,.toc a')) {
+if (el.closest('.code,.tabs,.table,.callout,.files,.shot') || el.querySelector('p,ul,ol')) continue;
+const r = el.getBoundingClientRect();
+if (r.bottom < box.top || r.top > box.bottom || !r.width) continue;
+range.selectNodeContents(el);
+let line;
+const lines = [];
+for (const c of range.getClientRects()) {
+if (line && Math.abs((c.top + c.bottom) / 2 - (line.t + line.b) / 2) < 9) { line.l = Math.min(line.l, c.left); line.r = Math.max(line.r, c.right) }
+else if (c.width > 3) lines.push(line = { l: c.left, r: c.right, t: c.top, b: c.bottom });
+}
+for (const { l, r, t, b } of lines) add(el, l, t + (b - t) * .24, r, b - (b - t) * .2, el.matches('h2,h3,h4') ? .4 : .14, .95);
+}
+this.view('solids').set(list.flat());
+this.solids = list.length;
+this.things = things;
+this.notes = things.filter(x => x.el.matches('.toc a')).map(x => { const r = x.el.getBoundingClientRect(); return Object.assign(x, { left: r.left - box.left + 20, mid: (r.top + r.bottom) / 2 - box.top }) });
+}
+
+// Opens up the pictures that have a depth map.
+async furnish() {
+for (const el of $$('.prose .shot img[data-depth]').slice(-ROOMS)) {
+try {
+const map = new Image();
+map.src = el.dataset.depth;
+await Promise.all([map.decode(), el.decode()]);
+if (this.gone) return;
+const { gl, e, wide, tall } = this, box = this.canvas.getBoundingClientRect(), r = el.getBoundingClientRect(), edges = [r.left - box.left, r.top - box.top, r.right - box.left, r.bottom - box.top];
+if (edges[1] < 0 || r.width < 80) continue;
+const c = Object.assign(d.createElement('canvas'), { width: COLUMNS, height: ROWS }).getContext('2d', { willReadFrequently: true });
+c.drawImage(map, 0, 0, COLUMNS, ROWS);
+const { data } = c.getImageData(0, 0, COLUMNS, ROWS), at = this.at.rooms + this.rooms * ROOM * 4, room = () => new Float32Array(e.memory.buffer, at, ROOM);
+room().set(edges);
+room().set(Float32Array.from({ length: COLUMNS * ROWS }, (_, i) => data[i * 4] / 255), HEADER);
+e.burst_furnish(at, ROOM);
+const put = (to, t) => {
+gl.useProgram(this.place.p);
+gl.disable(gl.BLEND);
+gl.bindFramebuffer(gl.FRAMEBUFFER, to.f);
+gl.viewport(0, 0, this.W, this.H);
+gl.bindVertexArray(this.none);
+gl.activeTexture(gl.TEXTURE0);
+gl.bindTexture(gl.TEXTURE_2D, t);
+gl.uniform1i(this.place.at.from, 0);
+gl.uniform2f(this.place.at.size, wide, tall);
+gl.uniform4fv(this.place.at.box, edges);
+gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+gl.deleteTexture(t);
+};
+const depth = this.texture(COLUMNS, ROWS, gl.R16F, gl.RED, gl.FLOAT, true);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, COLUMNS, ROWS, 0, gl.RED, gl.FLOAT, room().slice(HEADER));
+put(this.deep, depth);
+const picture = this.texture(1, 1, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, true);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, el);
+put(this.scene, picture);
+gl.bindTexture(gl.TEXTURE_2D, this.scene.t);
+gl.generateMipmap(gl.TEXTURE_2D);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+// The scene is drawn where the picture is, so the picture has to keep still.
+const thing = this.things.find(x => x.el == el.closest('.shot'));
+if (thing) thing.light = 0;
+this.rooms++;
+} catch (error) { console.warn('Blood stays on the glass of this picture:', error) }
+}
+}
+
+push(by) {
+if (this.torn || this.wiping) return;
+this.pressure = clamp(this.pressure + by, 0, 1);
+// The pushes of about the last half second say how hard the reader is scrolling.
+if (by > 0) { const now = performance.now(); this.flow = this.flow * Math.exp((this.pushed - now) / 500) + by; this.pushed = now }
+if (this.pressure >= 1) this.tear();
+this.wake();
+}
+tear() {
+const { e, at, parts } = this;
+this.torn = performance.now();
+bursts++;
+this.world()[FORCE] = this.force = clamp((this.flow - .12) / .4, 0, 1);
+e.burst_open(at.drops, this.limit, at.world, parts.world, at.dice, 1);
+const w = this.world();
+sound.tell(TEARS, w[MOUTH_X] / this.wide * 2 - 1, this.force);
+for (const n of this.notes) { const dy = n.mid - w[MOUTH_Y]; n.vx += 420 * Math.exp(-((dy / 90) ** 2)); n.vy += clamp(dy * 3, -120, 120) * Math.exp(-((dy / 120) ** 2)) }
+navigator.vibrate?.([30, 40, 90]);
+}
+
+point(e) {
+const box = this.canvas.getBoundingClientRect(), h = this.hand, now = performance.now(), x = e.clientX - box.left, y = e.clientY - box.top, dt = Math.max(8, now - h.at) / 1000;
+if (dt < .2) { h.vx += ((x - h.x) / dt - h.vx) * .5; h.vy += ((y - h.y) / dt - h.vy) * .5 }
+if (!h.at || now - h.at > 400) { const w = this.world(); w[WAS_X] = this.wasX = x; w[WAS_Y] = this.wasY = y }
+h.x = x; h.y = y; h.client = e.clientY; h.at = now;
+this.wake();
+}
+press(e) {
+if (e.target.closest?.('a,button,input,summary')) return;
+this.point(e);
+this.hand.held = 1;
+const w = this.world(), h = this.hand;
+if (!this.torn) {
+if (this.touching()) this.push(.05);
+return;
+}
+w[SLAP] = 1;
+const drops = this.view('drops', w[LIVE] * DROP);
+this.gathers = false;
+for (let i = 0; i < drops.length && !this.gathers; i += DROP) this.gathers = drops[i + 7] == 1 && Math.hypot(drops[i] - h.x, drops[i + 1] - h.y) < 110;
+}
+touching() {
+const w = this.world(), h = this.hand;
+return Math.hypot(h.x - w[MOUTH_X] - w[SAC_X], h.y - w[MOUTH_Y] - w[SAC_Y]) < w[SAC] + 14;
+}
+
+// Things give a little when blood hits them, and the sac shoulders the contents aside.
+shove(dt) {
+const solids = this.view('solids'), w = this.world(), r = w[SAC];
+for (let i = 0; i < this.solids; i++) {
+const at = i * SOLID + 5, t = this.owner[i];
+t.vx += clamp(solids[at] * 7, -60, 60) * t.light;
+t.vy += clamp(solids[at + 1] * 7, -60, 60) * t.light;
+solids[at] = solids[at + 1] = 0;
+}
+// The burst goes through the page as a wave, and everything jumps as it passes.
+const wave = this.torn ? (performance.now() - this.torn) * 1.5 : 0;
+for (const t of this.things) {
+let goal = 0;
+if (wave && !t.struck) {
+const x = t.at[0] - w[MOUTH_X], y = t.at[1] - w[MOUTH_Y], far = Math.hypot(x, y) + 1;
+if (far < wave) { t.struck = true; const kick = (60 + 200 * this.force) * Math.exp(-far / 900) * (.35 + .65 * t.light); t.vx += x / far * kick; t.vy += y / far * kick }
+}
+if (t.left) goal = Math.max(0, w[MOUTH_X] + w[SAC_X] + r + 7 - t.left) * Math.exp(-(((t.mid - w[MOUTH_Y] - w[SAC_Y]) / (r + 14)) ** 2));
+t.vx += (240 * (goal - t.x) - 15 * t.vx) * dt;
+t.vy += (-240 * t.y - 15 * t.vy) * dt;
+t.x = clamp(t.x + t.vx * dt, -9, 60);
+t.y = clamp(t.y + t.vy * dt, -9, 9);
+t.el.style.translate = Math.abs(t.x) + Math.abs(t.y) > .08 ? `${t.x.toFixed(2)}px ${t.y.toFixed(2)}px` : '';
+}
+}
+
+// Passes on what there is to hear: the loudest of what landed, the heart, the jet and the finger.
+listen() {
+const w = this.world(), notes = this.view('notes'), hand = this.hand, all = [];
+for (let i = 1; i < notes[0] * 4; i += 4) all.push([notes[i], notes[i + 1] / this.wide * 2 - 1, notes[i + 2], notes[i + 3]]);
+all.sort((a, b) => b[2] * b[3] - a[2] * a[3]);
+const beat = w[BEAT], was = this.beat ?? beat;
+this.beat = beat;
+if (!this.torn && this.pressure > .1) for (const [at, hard] of [[.1, 1], [.34, .75]]) if (was < at && beat >= at) all.unshift([BEATS, 0, this.pressure * hard, 0]);
+const since = w[TORN], cell = Math.floor(clamp(hand.y, 0, this.tall) / 15) * (Math.floor(this.wide / 15) + 1) + Math.floor(clamp(hand.x, 0, this.wide) / 15);
+const wet = this.torn ? clamp(w[LOAD] * .5 + this.view('soak')[cell], 0, 1) : 0;
+sound.play([since >= 0 && since < 4.2 && !this.wiping ? (1 - since / 4.2) * (.25 + .75 * w[THUMP]) : 0, wet > .03 ? clamp(Math.hypot(hand.vx, hand.vy) / 1800, 0, 1) : 0, wet], all.slice(0, 9));
+}
+
+wake() {
+if (this.frame || !this.canvas.isConnected) return;
+this.last = performance.now() - 16;
+this.frame = requestAnimationFrame(now => this.run(now));
+}
+run(now) {
+this.frame = 0;
+if (d.hidden) { this.last = now; this.frame = requestAnimationFrame(t => this.run(t)); return }
+const { e, at, parts, hand } = this, gap = now - this.last, dt = clamp(gap / 1000, .001, .034);
+this.last = now;
+// Left alone, the sac sinks back. A finger held on it keeps pressing.
+if (!this.torn) {
+this.aim();
+if (hand.held && this.touching()) this.push(dt * .3);
+else if (now - this.pushed > 900) this.pressure = Math.max(0, this.pressure - dt * (.05 + this.pressure * .22));
+}
+if (now - hand.at > 60) hand.vx = hand.vy = 0;
+let w = this.world();
+w[PRESSURE] = this.torn ? 0 : this.pressure;
+w[PX] = hand.x; w[PY] = hand.y; w[PVX] = clamp(hand.vx, -2200, 2200); w[PVY] = clamp(hand.vy, -2200, 2200); w[HELD] = hand.held;
+if (this.wiping) w[WIPED] = Math.max(1, (now - this.wiping) / 620 * (this.tall + 60));
+e.burst_swell(at.world, parts.world, dt);
+const made = e.burst_step(at.drops, this.limit, at.heads, parts.heads, at.next, this.limit, at.marks, MARKS, at.solids, this.solids * SOLID, at.soak, parts.soak, at.rooms, this.rooms * ROOM, at.notes, NOTES, at.world, parts.world, at.dice, 1, dt) >>> 0;
+w = this.world();
+this.shove(dt);
+this.listen();
+if (now - (this.tinted || 0) > 400) { this.tinted = now; this.tint() }
+this.paint(made);
+// Late frames mean less blood.
+this.slow = gap > 24 && gap < 200 ? this.slow + 1 : Math.max(0, this.slow - .5);
+if (this.slow > 24) {
+this.slow = 0;
+if (w[LIMIT] > 900) w[LIMIT] = Math.round(w[LIMIT] * .75); 
+}
+if (this.torn && !this.button && now - this.torn > 2200 && !this.wiping) this.offer();
+if (this.wiping && now - this.wiping > 1100 || !this.torn && !this.pressure && w[SAC] < 2.7 && now - this.pushed > 1500 && !w[LIVE]) return this.clear();
+if (made) this.fresh = now;
+const still = this.torn && now - this.torn > 5000 && now - (this.fresh || 0) > 15500 && w[MOTION] < 14 && now - hand.at > 1200 && !hand.held && !this.wiping;
+if (!still) this.frame = requestAnimationFrame(t => this.run(t)); else sound.play([0, 0, 0], []);
+}
+
+paint(made) {
+const { gl, e, at, wide, tall, hand } = this, w = this.world(), live = w[LIVE];
+const use = ({ p, at }) => { gl.useProgram(p); return at };
+const bind = (unit, t) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t) };
+gl.viewport(0, 0, this.W, this.H);
+gl.disable(gl.BLEND);
+const far = Math.hypot(hand.x - this.wasX, hand.y - this.wasY), moved = far > .4 && far < 900, sweep = this.torn && (moved || this.wiping);
+if (sweep) {
+if (moved) this.fresh = performance.now();
+const u = use(this.smear);
+gl.bindFramebuffer(gl.FRAMEBUFFER, this.spare.f);
+gl.bindVertexArray(this.none);
+bind(0, this.stain.t);
+gl.uniform1i(u.stain, 0);
+gl.uniform2f(u.size, wide, tall);
+gl.uniform2f(u.hand, hand.x, hand.y);
+gl.uniform2f(u.was, moved ? this.wasX : hand.x, moved ? this.wasY : hand.y);
+gl.uniform1f(u.now, w[CLOCK]);
+gl.uniform1f(u.wiped, this.wiping ? w[WIPED] : -99);
+gl.uniform1f(u.held, hand.held);
+gl.drawArrays(gl.TRIANGLES, 0, 3);
+[this.stain, this.spare] = [this.spare, this.stain];
+}
+this.wasX = hand.x; this.wasY = hand.y;
+gl.enable(gl.BLEND);
+if (made) {
+const u = use(this.mark);
+gl.bindFramebuffer(gl.FRAMEBUFFER, this.stain.f);
+gl.blendEquation(gl.MAX);
+gl.bindVertexArray(this.marked.vao);
+gl.bindBuffer(gl.ARRAY_BUFFER, this.marked.buffer);
+gl.bufferData(gl.ARRAY_BUFFER, this.view('marks', made * MARK), gl.STREAM_DRAW);
+gl.uniform2f(u.size, wide, tall);
+gl.uniform1f(u.now, w[CLOCK]);
+bind(0, this.deep.t);
+gl.uniform1i(u.deep, 0);
+gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, made);
+gl.blendEquation(gl.FUNC_ADD);
+}
+gl.bindFramebuffer(gl.FRAMEBUFFER, this.field.f);
+gl.clear(gl.COLOR_BUFFER_BIT);
+if (live) {
+const u = use(this.drop);
+gl.blendFunc(gl.ONE, gl.ONE);
+gl.bindVertexArray(this.dropped.vao);
+gl.bindBuffer(gl.ARRAY_BUFFER, this.dropped.buffer);
+gl.bufferData(gl.ARRAY_BUFFER, this.view('drops', live * DROP), gl.STREAM_DRAW);
+gl.uniform2f(u.size, wide, tall);
+gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, live);
+}
+gl.disable(gl.BLEND);
+gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+gl.bindVertexArray(this.none);
+const u = use(this.show);
+bind(1, this.stain.t);
+bind(0, this.field.t);
+gl.uniform1i(u.field, 0);
+gl.uniform1i(u.stain, 1);
+gl.uniform2f(u.size, wide, tall);
+gl.uniform1f(u.now, w[CLOCK]);
+gl.uniform1f(u.pressure, this.pressure);
+gl.uniform1f(u.unit, this.unit);
+gl.uniform1f(u.torn, w[TORN]);
+gl.uniform2f(u.mouth, w[MOUTH_X], w[MOUTH_Y]);
+gl.uniform3f(u.sac, w[MOUTH_X] + w[SAC_X], w[MOUTH_Y] + w[SAC_Y], w[SAC]);
+gl.uniform1f(u.thump, w[THUMP]);
+gl.uniform3fv(u.accent, this.accent);
+bind(2, this.deep.t);
+bind(3, this.scene.t);
+gl.uniform1i(u.deep, 2);
+gl.uniform1i(u.view, 3);
+gl.uniform2f(u.hand, hand.x, hand.y);
+gl.uniform1f(u.wiped, this.wiping ? w[WIPED] : -99);
+const rooms = new Float32Array(ROOMS * 8), all = this.view('rooms');
+for (let k = 0; k < this.rooms; k++) { const r = all.subarray(k * ROOM); rooms.set([r[0], r[1], r[2], r[3], r[HORIZON], r[FOCAL], r[LEVEL], 1], k * 8) }
+gl.uniform4fv(u['room[0]'], rooms);
+gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+
+offer() {
+const b = this.button = d.createElement('div'), wipe = d.createElement('button'), hush = d.createElement('button');
+b.className = 'wipe';
+wipe.type = hush.type = 'button';
+wipe.textContent = 'Wipe the page clean';
+wipe.onclick = () => this.wipe();
+const name = () => { hush.textContent = sound.on ? 'Sound off' : 'Sound on' };
+hush.onclick = () => { sound.turn(!sound.on); name() };
+name();
+b.append(wipe, hush);
+d.body.append(b);
+}
+wipe() {
+if (!this.torn) { this.pressure = 0; return this.wake() }
+if (this.wiping) return;
+this.wiping = performance.now();
+this.button?.remove();
+this.wake();
+}
+clear() {
+if (this.gone) return;
+this.gone = true;
+cancelAnimationFrame(this.frame);
+this.stop.abort();
+for (const t of this.things) t.el.style.translate = '';
+this.e.blood_free(this.base, this.size);
+this.box.remove();
+sound.rest();
+this.button?.remove();
+root.classList.remove('gory');
+this.gl.getExtension('WEBGL_lose_context')?.loseContext();
+if (now == this) now = null;
+}
+}
+
+// The sound is made by the same module, in a worklet of its own so that a slow frame cannot break
+// it up. A browser lets a page make noise only once the reader has clicked or typed on it.
+const EAR_JS = `registerProcessor('ear',class extends AudioWorkletProcessor{
+constructor({processorOptions:{bytes}}){super();const e=this.e=new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;e.__wasm_call_ctors?.();
+const at=this.at=e.blood_alloc(${(EAR + 257) * 4},16)>>>0;new Uint8Array(e.memory.buffer,at,${(EAR + 257) * 4}).fill(0);this.out=at+${EAR * 4};this.dice=this.out+1024;new Uint32Array(e.memory.buffer,this.dice,1)[0]=1+Math.random()*2e9;
+this.port.onmessage=({data:{steady,notes}})=>{if(steady)new Float32Array(e.memory.buffer,at,3).set(steady);for(const [what,pan,size,speed] of notes)e.burst_hear(at,${EAR},this.dice,1,what,pan,size,speed,sampleRate)}}
+process(_,[out]){const e=this.e,n=out[0].length;e.burst_render(this.at,${EAR},this.out,n*2,this.dice,1,sampleRate);const all=new Float32Array(e.memory.buffer,this.out,n*2);out[0].set(all.subarray(0,n));out[1]?.set(all.subarray(n));return true}})`;
+const sound = {
+on: (() => { try { return localStorage.getItem('hush') != '1' } catch { return true } })(),
+async start() {
+if (!this.on || !now || navigator.userActivation && !navigator.userActivation.hasBeenActive) return;
+clearTimeout(this.idle);
+if (this.at) return this.at.state == 'suspended' && this.at.resume();
+const at = this.at = new AudioContext({ latencyHint: 'interactive' }), url = URL.createObjectURL(new Blob([EAR_JS], { type: 'text/javascript' }));
+try {
+await at.audioWorklet.addModule(url);
+this.node = new AudioWorkletNode(at, 'ear', { numberOfInputs: 0, outputChannelCount: [2], processorOptions: { bytes } });
+this.node.connect(at.destination);
+} catch (error) { console.warn('The blood makes no sound here:', error) }
+URL.revokeObjectURL(url);
+},
+play(steady, notes) { if (this.on) this.node?.port.postMessage({ steady, notes }) },
+tell(what, pan, size) { if (this.on) this.node?.port.postMessage({ notes: [[what, pan, size, 0]] }) },
+rest() { this.node?.port.postMessage({ steady: [0, 0, 0], notes: [] }); this.idle = setTimeout(() => this.at?.suspend(), 1500) },
+turn(on) {
+this.on = on;
+try { localStorage.setItem('hush', on ? '0' : '1') } catch {}
+if (on) this.start(); else this.at?.suspend();
+},
+};
+for (const type of ['pointerdown', 'keydown']) addEventListener(type, () => sound.start(), { passive: true });
+d.addEventListener('visibilitychange', () => { if (d.hidden) sound.at?.suspend(); else sound.start() });
+
+let now, broken, bursts = 0;
+const bytes = Uint8Array.from(atob(WASM), c => c.charCodeAt());
+const ready = WebAssembly.instantiate(bytes).then(({ instance: { exports } }) => { exports.__wasm_call_ctors?.(); return exports });
+/** Adds to the pressure in the sac. `source` finds the end of the thread in the window. */
+export async function push(by, source) {
+const e = await ready;
+if (broken || !now && by <= 0) return;
+try { now ??= new Gore(e, source) } catch (error) { broken = true; return console.warn('The page cannot bleed here:', error) }
+sound.start();
+now.push(by);
+}
+export const torn = () => !!now?.torn;
+/** Takes everything off the page at once. */
+export const clear = () => now?.clear();
+"#

@@ -1,0 +1,236 @@
+namespace burst
+
+// The space inside a picture. With a depth map, blood goes through the glass: drops fly into the
+// scene, pass behind what is nearer, land on its walls and floors, run off its ledges and fill
+// it up, until it spills out over the frame.
+//
+// The camera is one unit above the floor and looks level. `q` is one over the distance, so on
+// the floor it grows evenly with each row below the horizon.
+
+/// The depth map is stretched to this many columns and rows.
+pub const COLUMNS: u64 = 256
+pub const ROWS: u64 = 144
+
+// What a room holds before its depth map.
+/// The picture's edges on the canvas.
+pub const LEFT: u64 = 0
+pub const TOP: u64 = 1
+pub const RIGHT: u64 = 2
+pub const BOTTOM: u64 = 3
+/// Where the horizon is on the canvas, and how many pixels one unit is at distance one.
+pub const HORIZON: u64 = 4
+pub const FOCAL: u64 = 5
+/// How deep the blood stands on the floor.
+pub const LEVEL: u64 = 6
+/// Drops owed over the frame, in parts.
+priv const OVER: u64 = 7
+pub const HEAD: u64 = 8
+pub const ROOM: u64 = 36872
+
+/// Drops in a picture. Their `x` and `y` are on the canvas like any other's, `z` is their
+/// distance, `was_x` and `was_y` their place in the scene, and `life` the number of the room.
+pub const INSIDE: f32 = 5.0
+/// One that creeps down something in the scene.
+pub const SEEPING: f32 = 6.0
+/// One that is behind something.
+pub const HIDDEN: f32 = 7.0
+
+/// What a unit falls in a second, for a camera at eye height.
+priv const FALL: f32 = 6.0
+/// The deepest the blood gets.
+priv const DEEPEST: f32 = 0.42
+
+/// Finds the floor in a fresh depth map, where 1 is near and 0 is far, and turns the map into `q`.
+/// The caller has set the edges.
+pub fn furnish(mut room: [f32]) {
+    let (tall, wide) = (room[BOTTOM] - room[TOP], room[RIGHT] - room[LEFT])
+    // The middle value of each low row fits a line. Where it meets 0 is the horizon.
+    let from = ROWS * 58 / 100
+    let (n, sum_y, sum_v, sum_yy, sum_yv): (f32, f32, f32, f32, f32) = (0.0, 0.0, 0.0, 0.0, 0.0)
+    for row in from..ROWS {
+        let (y, v) = (row.to_f32() + 0.5, middle_of(room, row))
+        n += 1.0
+        sum_y += y
+        sum_v += v
+        sum_yy += y * y
+        sum_yv += y * v
+    }
+    let slope = (n * sum_yv - sum_y * sum_v) / (n * sum_yy - sum_y * sum_y)
+    let rows = ROWS.to_f32()
+    let line = rows * 0.42
+    if slope > 0.001 { line = std.f32.clamp(sum_y / n - sum_v / n / slope, rows * 0.2, rows * 0.62) }
+    // The floor at the frame must come out as the camera's height says.
+    let near = std.f32.max(0.05, sum_v / n * (rows - line) / (sum_y / n - line))
+    room[HORIZON] = room[TOP] + tall * line / rows
+    room[FOCAL] = wide * 0.9
+    room[LEVEL] = 0.0
+    room[OVER] = 0.0
+    let scale = (room[BOTTOM] - room[HORIZON]) / room[FOCAL] / near
+    for i in HEAD..HEAD + COLUMNS * ROWS { room[i] = if room[i] < 0.025 { 0.0 } else { room[i] * scale } }
+}
+
+priv fn middle_of(room: [f32], row: u64) -> f32 {
+    let count: [u32; 64] = [0; 64]
+    for c in 0..COLUMNS { count[(std.f32.clamp(room[HEAD + row * COLUMNS + c], 0.0, 1.0) * 63.0).to_u64()] += 1 }
+    let seen: u64 = 0
+    for k in 0..64 {
+        seen += count[k].to_u64()
+        if seen * 2 >= COLUMNS { return k.to_f32() / 63.0 }
+    }
+    1.0
+}
+
+/// The number of the room at a point of the canvas, or how many rooms there are for none.
+pub fn room_at(rooms: [f32], x: f32, y: f32) -> u64 {
+    let count = rooms.len() / ROOM
+    for k in 0..count {
+        let at = k * ROOM
+        if x > rooms[at + LEFT] && x < rooms[at + RIGHT] && y >= rooms[at + TOP] && y <= rooms[at + BOTTOM] { return k }
+    }
+    count
+}
+
+/// How near the scene is at a point of the canvas.
+priv fn near_at(rooms: [f32], at: u64, x: f32, y: f32) -> f32 {
+    let c = std.f32.clamp((x - rooms[at + LEFT]) / (rooms[at + RIGHT] - rooms[at + LEFT]), 0.0, 0.999) * COLUMNS.to_f32()
+    let r = std.f32.clamp((y - rooms[at + TOP]) / (rooms[at + BOTTOM] - rooms[at + TOP]), 0.0, 0.999) * ROWS.to_f32()
+    rooms[at + HEAD + r.to_u64() * COLUMNS + c.to_u64()]
+}
+
+/// True where the scene faces up: there it comes nearer with each row, as the floor does.
+priv fn level_at(rooms: [f32], at: u64, x: f32, y: f32) -> bool {
+    let under = y - rooms[at + HORIZON]
+    if under < 3.0 { return false }
+    let (above, below) = (near_at(rooms, at, x, y - 4.0), near_at(rooms, at, x, y + 4.0))
+    let rise = (below - above) / 8.0
+    let floor = near_at(rooms, at, x, y) / under
+    rise > floor * 0.45 && rise < floor * 3.0
+}
+
+/// Sends a drop at a point of the glass into the room, `deep` times as far in as its front.
+priv fn enter(mut d: Drop, rooms: [f32], k: u64, mut dice: [u32], deep: f32) {
+    let at = k * ROOM
+    let focal = rooms[at + FOCAL]
+    let z = (1.0 + deep) * 0.77 * focal / (rooms[at + BOTTOM] - rooms[at + HORIZON])
+    let go = roll(mut dice)
+    d.was_x = (d.x - (rooms[at + LEFT] + rooms[at + RIGHT]) * 0.5) * z / focal
+    d.was_y = (d.y - rooms[at + HORIZON]) * z / focal
+    d.vx = std.f32.clamp(d.vx * z / focal * 0.45, -3.0, 3.0)
+    d.vy = std.f32.clamp(d.vy * z / focal * 0.3, -2.5, 2.5)
+    d.vz = 0.4 + 11.0 * go * go
+    d.r = std.f32.min(9.0, d.r) / (1.0 + deep)
+    d.z = z
+    d.kind = INSIDE
+    d.life = k.to_f32()
+}
+
+/// A mark on something `q` near in the scene. On the floor it lies flat, in perspective.
+priv fn stain(rooms: [f32], at: u64, d: Drop, r: f32, q: f32, flat: bool, splat: bool) -> Mark {
+    let squash = if flat { std.f32.clamp((d.y - rooms[at + HORIZON]) / rooms[at + FOCAL], 0.12, 1.0) } else { 1.0 }
+    Mark {
+        x: d.x, y: d.y, r: std.f32.max(0.7, r * squash), stretch: 1.0 / squash, dx: 1.0, dy: 0.0,
+        seed: if splat { d.seed } else { -1.0 }, depth: -0.95,
+        spines: if splat { 6.0 + 14.0 * d.seed } else { 0.0 }, far: 0.7, beads: 0.5, rough: q,
+    }
+}
+
+/// Moves a drop in a room on by `dt`. Returns how many marks were left.
+priv fn haunt(mut d: Drop, mut marks: [Mark], mut rooms: [f32], mut notes: [f32], mut dice: [u32], from: u64, dt: f32) -> u64 {
+    let at = d.life.to_u64() * ROOM
+    let (focal, line) = (rooms[at + FOCAL], rooms[at + HORIZON])
+    let middle = (rooms[at + LEFT] + rooms[at + RIGHT]) * 0.5
+    if d.kind == SEEPING { return seep(mut d, mut marks, mut rooms, mut dice, from, dt) }
+    let size = d.r * d.z / focal
+    d.vy += FALL * dt
+    d.was_x += d.vx * dt
+    d.was_y += d.vy * dt
+    d.z += d.vz * dt
+    let scale = focal / d.z
+    d.x = middle + d.was_x * scale
+    d.y = line + d.was_y * scale
+    d.r = size * scale
+    if d.x <= rooms[at + LEFT] || d.x >= rooms[at + RIGHT] { d.kind = 0.0; return from }
+    let top = 1.0 - rooms[at + LEVEL]
+    if d.y >= rooms[at + BOTTOM] || d.was_y > 1.05 {
+        // On the floor, in front of the frame or behind something.
+        if d.was_y >= top { pour(mut rooms, at, size); d.kind = 0.0 }
+        return from
+    }
+    if d.y <= rooms[at + TOP] { return from }
+    let (scene, mine) = (near_at(rooms, at, d.x, d.y), 1.0 / d.z)
+    if scene > mine * 1.35 { d.kind = HIDDEN; return from }
+    d.kind = INSIDE
+    let floor = d.was_y >= top
+    if scene < mine && !floor { return from }
+    let flat = floor || level_at(rooms, at, d.x, d.y)
+    note(mut notes, INNER, d.x, d.r, std.f32.hypot(d.vy, d.vz) * 180.0)
+    pour(mut rooms, at, size)
+    let q = std.f32.max(scene, 0.004)
+    let made = mark(mut marks, from, stain(rooms, at, d, d.r * (1.7 + 1.3 * d.seed), q, flat, true))
+    if flat || roll(mut dice) < 0.35 { d.kind = 0.0; return made }
+    d.kind = SEEPING
+    d.z = 1.0 / q
+    d.r = std.f32.max(1.0, d.r * 0.5)
+    d.vy = 0.1 + 0.5 * roll(mut dice)
+    made
+}
+
+/// Creeps down what it is on. At a ledge it drops off, and on a floor it joins what is there.
+priv fn seep(mut d: Drop, mut marks: [Mark], mut rooms: [f32], mut dice: [u32], from: u64, dt: f32) -> u64 {
+    let at = d.life.to_u64() * ROOM
+    let (focal, q) = (rooms[at + FOCAL], 1.0 / d.z)
+    let down = d.vy * focal * q * dt
+    d.y += down
+    d.x += sway(mut dice) * down * 0.25
+    if roll(mut dice) < 5.0 * dt { d.vy = if roll(mut dice) < 0.25 { 0.02 } else { 0.1 + 0.7 * roll(mut dice) } }
+    if d.y >= rooms[at + BOTTOM] - 1.0 { d.kind = 0.0; return from }
+    let next = near_at(rooms, at, d.x, d.y + 1.5)
+    if next < q * 0.8 {
+        d.was_x = (d.x - (rooms[at + LEFT] + rooms[at + RIGHT]) * 0.5) * d.z / focal
+        d.was_y = (d.y - rooms[at + HORIZON]) * d.z / focal
+        d.vx = 0.0
+        d.vz = 0.0
+        d.kind = INSIDE
+        return from
+    }
+    if next > q * 1.25 { d.kind = 0.0; return from }
+    let flat = level_at(rooms, at, d.x, d.y)
+    d.r -= down * 0.006
+    if flat || d.r < 0.6 {
+        d.kind = 0.0
+        if flat { return mark(mut marks, from, stain(rooms, at, d, d.r * 3.2, next, true, true)) }
+        return from
+    }
+    d.z = 1.0 / std.f32.max(next, 0.004)
+    mark(mut marks, from, stain(rooms, at, d, d.r, next, false, false))
+}
+
+/// Adds a drop to what stands on the floor.
+priv fn pour(mut rooms: [f32], at: u64, size: f32) {
+    let room_left = 1.0 - rooms[at + LEVEL] / DEEPEST
+    rooms[at + LEVEL] += size * size * size * 42.0 * std.f32.max(0.0, room_left)
+}
+
+/// When a room is full enough it runs out over the bottom of its frame, onto the page.
+priv fn overflow(mut drops: [Drop], mut world: [f32], mut rooms: [f32], mut dice: [u32], dt: f32) {
+    for k in 0..rooms.len() / ROOM {
+        let at = k * ROOM
+        let high = rooms[at + LEVEL] - 0.1
+        if high <= 0.0 || world[WIPED] > 0.0 { continue }
+        rooms[at + OVER] += dt * std.f32.min(45.0, high * 260.0)
+        rooms[at + LEVEL] -= dt * high * 0.03
+        while rooms[at + OVER] >= 1.0 {
+            rooms[at + OVER] -= 1.0
+            let wide = rooms[at + RIGHT] - rooms[at + LEFT]
+            // It finds a few low spots in the frame, and most of it goes there.
+            let spot = std.f32.floor(roll(mut dice) * 9.0) + 0.5
+            let lean = wave(spot * 0.37 + world[PHASE]) * 0.4 + sway(mut dice) * 0.18
+            let (x, y) = (rooms[at + LEFT] + wide * std.f32.clamp((spot + lean) / 9.0, 0.01, 0.99), rooms[at + BOTTOM] + 1.0)
+            let runs = roll(mut dice) < 0.3
+            add(mut drops, mut world, Drop {
+                x, y, z: 0.0, vx: 0.0, vy: 20.0, vz: 0.0, r: if runs { 2.0 + 2.6 * roll(mut dice) } else { REACH },
+                kind: if runs { RUNNING } else { LIQUID }, life: 0.0, seed: roll(mut dice), was_x: x, was_y: y,
+            })
+        }
+    }
+}

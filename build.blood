@@ -8,7 +8,8 @@ pub fn outputs(s: Site, dev: bool) -> Map<str, str> {
     let css = squeeze(CSS, "")
     let js = squeeze(JS, "\n")
     let drip = "export default '$DRIP'\n"
-    let look = Look { css: "_bl/app.${hash_hex(css)}.css", js: "_bl/app.${hash_hex(js)}.js", drip: "_bl/drip.${hash_hex(drip)}.js", dev }
+    let burst = "const WASM = '$BURST';\n${squeeze(BURST_JS, "\n")}"
+    let look = Look { css: "_bl/app.${hash_hex(css)}.css", js: "_bl/app.${hash_hex(js)}.js", drip: "_bl/drip.${hash_hex(drip)}.js", burst: "_bl/burst.${hash_hex(burst)}.js", dev }
     let order = s.reading_order()
     for at in 0..order.len() {
         let p: view Page = s.pages[order[at]]
@@ -27,6 +28,7 @@ pub fn outputs(s: Site, dev: bool) -> Map<str, str> {
         }
     }
     files.insert(look.drip.clone(), drip)
+    files.insert(look.burst.clone(), burst)
     files.insert(look.css.clone(), css)
     files.insert(look.js.clone(), js)
     files

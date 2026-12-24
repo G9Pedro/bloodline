@@ -1,0 +1,220 @@
+namespace burst
+
+// What the blood sounds like, worked out from what the drops do. A landing is a burst of noise as
+// short as the drop takes to flatten, and the air it traps rings as a bubble: a sine whose pitch
+// goes with one over the bubble's size (Minnaert) and climbs as it nears the surface (van den
+// Doel). The jet and a rubbing finger are noise through a filter that follows their speed.
+//
+// It runs in an audio worklet with its own memory, and nothing here allocates.
+
+// What happens, for `note` and `hear`.
+/// A drop lands on the page.
+pub const SPLAT: f32 = 1.0
+/// One lands where it is already wet, or drips into a pool.
+pub const PLOP: f32 = 2.0
+/// One lands inside a picture.
+pub const INNER: f32 = 3.0
+/// The heart beats. The size is how tight the sac is.
+pub const BEATS: f32 = 4.0
+/// The sac tears. The size is how hard.
+pub const TEARS: f32 = 5.0
+/// A hand comes down in it.
+pub const SLAPS: f32 = 6.0
+
+/// Numbers for each note: what, where across, how big in pixels and how fast. The first number
+/// of all is how many there are.
+pub const NOTE: u64 = 4
+
+/// Tells the ear of something. When there is no more room it goes unheard.
+priv fn note(mut notes: [f32], what: f32, x: f32, size: f32, speed: f32) {
+    let at = notes[0].to_u64() * NOTE + 1
+    if at + NOTE > notes.len() { return }
+    notes[at] = what
+    notes[at + 1] = x
+    notes[at + 2] = size
+    notes[at + 3] = speed
+    notes[0] += 1.0
+}
+
+// What `ear` holds: how strong the jet is, how fast a finger rubs and how wet it is, then the
+// same smoothed, the filters, the voices, and the echo.
+pub const FLOW: u64 = 0
+pub const RUB: u64 = 1
+pub const WET: u64 = 2
+priv const SOFT: u64 = 3
+priv const JETS: u64 = 6
+priv const RUBS: u64 = 10
+priv const GRIP: u64 = 12
+priv const HEADS: u64 = 13
+priv const VOICE_AT: u64 = 16
+priv const VOICES: u64 = 44
+/// Each voice: 1 for a sine and 2 for noise, samples until it starts, phase, turns a sample, how
+/// that grows, loudness, how that fades, left, right, how much echoes, and two for its filter.
+priv const VOICE: u64 = 12
+priv const ECHO_AT: u64 = 544
+priv const ECHO: u64 = 2048
+pub const EAR: u64 = 8736
+
+priv fn hiss(mut dice: [u32]) -> f32 {
+    roll(mut dice) * 2.0 - 1.0
+}
+
+/// Starts a voice in place of the quietest.
+priv fn play(mut ear: [f32], kind: f32, wait: f32, hz: f32, rise: f32, loud: f32, fade: f32, pan: f32, send: f32, rate: f32) {
+    let (best, least): (u64, f32) = (0, 1000.0)
+    for k in 0..VOICES {
+        let at = VOICE_AT + k * VOICE
+        let now = if ear[at] == 0.0 { -1.0 } else { ear[at + 5] }
+        if now < least { best = k; least = now }
+    }
+    if least > loud { return }
+    let at = VOICE_AT + best * VOICE
+    ear[at] = kind
+    ear[at + 1] = wait * rate
+    ear[at + 2] = 0.0
+    ear[at + 3] = std.f32.min(0.2, hz / rate)
+    ear[at + 4] = 1.0 + rise / rate
+    ear[at + 5] = loud
+    ear[at + 6] = std.f32.exp(-1.0 / (std.f32.max(0.0008, fade) * rate))
+    ear[at + 7] = std.f32.sqrt(0.5 - 0.42 * pan)
+    ear[at + 8] = std.f32.sqrt(0.5 + 0.42 * pan)
+    ear[at + 9] = send
+    ear[at + 10] = 0.0
+    ear[at + 11] = 0.0
+}
+
+/// A bubble of `radius` meters.
+priv fn bubble(mut ear: [f32], mut dice: [u32], wait: f32, radius: f32, loud: f32, pan: f32, send: f32, rate: f32) {
+    let a = std.f32.clamp(radius, 0.0008, 0.03)
+    let damp = 0.13 / a + 0.0072 / (a * std.f32.sqrt(a))
+    let climb = roll(mut dice)
+    play(mut ear, 1.0, wait, 3.0 / a, damp * 0.22 * climb * climb, loud, 1.6 / damp, pan, send, rate)
+}
+
+/// Starts the sound of one thing. `pan` is from -1, left, to 1.
+pub fn hear(mut ear: [f32], mut dice: [u32], what: f32, pan: f32, size: f32, speed: f32, rate: f32) {
+    // The drop in meters and meters a second. Clots are bigger than they look.
+    let (wide, fast) = (size * METER * 2.0, std.f32.max(0.2, speed * PACE))
+    if what == SPLAT || what == PLOP || what == INNER {
+        let inside = what == INNER
+        let loud = std.f32.min(0.5, 0.05 * size * std.f32.sqrt(fast) * 0.32) * (if inside { 0.55 } else { 1.0 })
+        let send = if inside { 0.8 } else { 0.12 }
+        let hz = std.f32.clamp(0.55 * fast / wide, 180.0, if inside { 1500.0 } else { 5200.0 })
+        let wait = roll(mut dice) * 0.016
+        play(mut ear, 2.0, wait, hz, -6.0, loud * 1.5, 0.004 + wide / fast * 5.0, pan, send, rate)
+        // A heavy one thuds.
+        if size > 4.5 { play(mut ear, 1.0, wait, 210.0 - 9.0 * std.f32.min(14.0, size), -9.0, loud * 0.9, 0.035, pan, send, rate) }
+        let many: u64 = if what == PLOP { 2 } else if roll(mut dice) < 0.35 { 1 } else { 0 }
+        for _ in 0..many {
+            let a = wide * (0.7 + 2.4 * roll(mut dice))
+            let late = wait + 0.008 + 0.05 * roll(mut dice)
+            bubble(mut ear, mut dice, late, a, loud * 0.8, pan, send, rate)
+        }
+    } else if what == BEATS {
+        // Low enough to feel, with a knock over it that small speakers can play.
+        let loud = 0.1 + 0.4 * size * size
+        play(mut ear, 1.0, 0.0, 58.0 + 14.0 * size, -5.0, loud, 0.085, 0.0, 0.1, rate)
+        play(mut ear, 1.0, 0.0, 118.0 + 30.0 * size, -9.0, loud * 0.45, 0.04, 0.0, 0.1, rate)
+        play(mut ear, 2.0, 0.0, 190.0, -4.0, loud * 0.5, 0.022, 0.0, 0.1, rate)
+    } else if what == TEARS {
+        // A pop, and then what was in it tumbles out in plops.
+        play(mut ear, 1.0, 0.0, 190.0, 14.0, 0.5 + 0.3 * size, 0.05, pan * 0.4, 0.25, rate)
+        play(mut ear, 2.0, 0.0, 1300.0, -7.0, 0.35 + 0.3 * size, 0.012, pan * 0.5, 0.25, rate)
+        play(mut ear, 1.0, 0.0, 105.0, -6.0, 0.4 + 0.25 * size, 0.09, 0.0, 0.15, rate)
+        for k in 0..12 {
+            let when = 0.05 + 0.04 * k.to_f32() * roll(mut dice)
+            let (a, side) = (0.003 + 0.006 * roll(mut dice), pan * roll(mut dice))
+            bubble(mut ear, mut dice, when, a, 0.1 + 0.08 * size, side, 0.25, rate)
+        }
+    } else if what == SLAPS {
+        play(mut ear, 2.0, 0.0, 1500.0, -8.0, 0.7, 0.014, pan, 0.2, rate)
+        play(mut ear, 1.0, 0.0, 150.0, -9.0, 0.4, 0.04, pan, 0.1, rate)
+        for _ in 0..5 {
+            let (when, a) = (0.01 + 0.09 * roll(mut dice), 0.002 + 0.007 * roll(mut dice))
+            bubble(mut ear, mut dice, when, a, 0.16, pan, 0.2, rate)
+        }
+    }
+}
+
+/// One step of a filter that keeps what is near a pitch, whose state is at `at`.
+priv fn band(mut ear: [f32], at: u64, x: f32, tune: f32, damp: f32) -> f32 {
+    ear[at] += tune * ear[at + 1]
+    ear[at + 1] += tune * (x - ear[at] - damp * ear[at + 1])
+    ear[at + 1]
+}
+
+/// Fills `out`, the left half and then the right, with what comes next.
+pub fn render(mut ear: [f32], mut out: [f32], mut dice: [u32], rate: f32) {
+    let count = out.len() / 2
+    let turn = 6.28318 / rate
+    // Froth: the faster it goes, the more bubbles and the smaller.
+    let span = count.to_f32() / rate
+    let (jet, rub) = (ear[SOFT], ear[SOFT + 1])
+    if roll(mut dice) < jet * 95.0 * span {
+        let small = roll(mut dice)
+        let side = sway(mut dice) * 0.6
+        bubble(mut ear, mut dice, 0.0, 0.0016 + 0.005 * small * small, 0.05 + 0.1 * jet, side, 0.15, rate)
+    }
+    if roll(mut dice) < rub * ear[SOFT + 2] * 60.0 * span {
+        let a = 0.0015 + 0.005 * roll(mut dice)
+        bubble(mut ear, mut dice, 0.0, a, 0.05 + 0.07 * rub, 0.0, 0.1, rate)
+    }
+    let lengths: [u64; 4] = [1031, 1327, 1621, 1997]
+    for n in 0..count {
+        for k in 0..3 { ear[SOFT + k] += (ear[k] - ear[SOFT + k]) * 0.0009 }
+        let (jet, rub, wet) = (ear[SOFT], ear[SOFT + 1], ear[SOFT + 2])
+        let noise = hiss(mut dice)
+        let (left, right, send): (f32, f32, f32) = (0.0, 0.0, 0.0)
+        // The jet: a throaty band and a spray over it.
+        if jet > 0.001 {
+            let low = band(mut ear, JETS, noise, turn * (260.0 + 620.0 * jet), 0.55)
+            let high = band(mut ear, JETS + 2, noise, turn * (1500.0 + 2600.0 * jet), 0.9)
+            let all = (low * 0.16 + high * 0.05) * jet
+            left += all
+            right += all
+            send += all * 0.25
+        }
+        // The finger sticks and slips, more so when it is nearly dry.
+        if rub > 0.001 {
+            ear[GRIP] += (hiss(mut dice) - ear[GRIP]) * 0.004
+            let slip = 0.5 + std.f32.min(1.5, std.f32.abs(ear[GRIP]) * (26.0 - 14.0 * wet))
+            let all = band(mut ear, RUBS, noise, turn * (420.0 + 1900.0 * rub), 0.5) * rub * (0.25 + wet) * slip * 0.11
+            left += all
+            right += all
+        }
+        for k in 0..VOICES {
+            let at = VOICE_AT + k * VOICE
+            if ear[at] == 0.0 { continue }
+            if ear[at + 1] > 0.0 { ear[at + 1] -= 1.0; continue }
+            let tone = if ear[at] == 1.0 {
+                ear[at + 2] += ear[at + 3]
+                if ear[at + 2] >= 1.0 { ear[at + 2] -= 1.0 }
+                wave(ear[at + 2])
+            } else {
+                band(mut ear, at + 10, noise, std.f32.min(0.9, 6.28318 * ear[at + 3]), 0.8)
+            }
+            ear[at + 3] = std.f32.min(0.2, ear[at + 3] * ear[at + 4])
+            tone *= ear[at + 5]
+            ear[at + 5] *= ear[at + 6]
+            left += tone * ear[at + 7]
+            right += tone * ear[at + 8]
+            send += tone * ear[at + 9]
+            if ear[at + 5] < 0.0002 { ear[at] = 0.0 }
+        }
+        // Four loops of different lengths that feed each other are the room it is in.
+        let at = ear[HEADS].to_u64()
+        let taps: [f32; 4] = [0.0; 4]
+        let sum: f32 = 0.0
+        for k in 0..4 {
+            taps[k] = ear[ECHO_AT + k * ECHO + (at + ECHO - lengths[k]) % ECHO]
+            sum += taps[k]
+        }
+        for k in 0..4 { ear[ECHO_AT + k * ECHO + at] = send * 0.5 + (taps[k] - sum * 0.5) * 0.8 }
+        ear[HEADS] = ((at + 1) % ECHO).to_f32()
+        left += (taps[0] + taps[2]) * 0.5
+        right += (taps[1] + taps[3]) * 0.5
+        // Loud parts bend instead of breaking.
+        out[n] = left / (1.0 + std.f32.abs(left))
+        out[count + n] = right / (1.0 + std.f32.abs(right))
+    }
+}

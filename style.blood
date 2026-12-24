@@ -14,7 +14,7 @@ pub const CSS: str = r#"
 --k:#9b2c3c;--s:#4f6b2a;--n:#8f5a14;--t:#2c5a85;--add:#3b7a3b;--del:#b03a3a;--tip:#2f7a4d;--warn:#8f5f0c;--bad:#b4232f;color-scheme:light}
 *,*::before,*::after{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%;scroll-padding-top:32px}
-body{margin:0;background:var(--bg);color:var(--fg);font:15.5px/1.5 var(--font);-webkit-font-smoothing:antialiased}
+body{position:relative;min-height:100vh;margin:0;background:var(--bg);color:var(--fg);font:15.5px/1.5 var(--font);-webkit-font-smoothing:antialiased}
 a{color:inherit}
 button{padding:0;border:0;background:none;color:inherit;font:inherit;cursor:pointer}
 ::selection{background:color-mix(in srgb,var(--accent) 32%,transparent)}
@@ -239,6 +239,15 @@ dialog.search::backdrop{background:color-mix(in srgb,var(--bg) 70%,transparent)}
 .search mark{background:none;color:var(--fg);text-decoration:underline;text-decoration-color:var(--accent);text-underline-offset:3px}
 .search .empty{padding:24px;color:var(--fg3);font-size:14px;text-align:center}
 
+// Past the end. The canvas is part of the page, so what lands on it scrolls with the words.
+.gore{position:absolute;z-index:28;left:0;width:100%;overflow:hidden;color:var(--accent);pointer-events:none}
+.gore canvas{position:absolute;max-width:none;image-rendering:pixelated}
+.gory{overflow-x:clip}
+.nav-open .gore{display:none}
+.wipe{position:fixed;z-index:29;bottom:18px;left:50%;display:flex;gap:8px;translate:-50%;animation:rise .4s var(--ease)}
+.wipe button{padding:7px 15px;border:1px solid var(--line);border-radius:99px;background:var(--bg);color:var(--fg);font-size:13px;line-height:20px;white-space:nowrap}
+.wipe button:hover{border-color:var(--fg3)}
+
 // Screens
 @media(min-width:768px){.side{transition:transform .25s var(--ease),visibility .25s}
 .side-off .side{visibility:hidden;transform:translateX(-100%)}
@@ -322,6 +331,6 @@ dialog.search{width:100%;max-width:none;height:100dvh;max-height:none;margin:0;b
 .entry>div{padding-left:0;border:0}
 .entry:first-of-type>div::before{display:none}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
-@media print{.side,.bar,.toc,.toc-mini,.actions,.copy,.page-foot{display:none}
+@media print{.gore,.wipe,.side,.bar,.toc,.toc-mini,.actions,.copy,.page-foot{display:none}
 .page{display:block;margin:0}}
 "#

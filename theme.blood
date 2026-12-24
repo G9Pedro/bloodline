@@ -13,6 +13,8 @@ pub struct Look {
     pub js: str
     /// The liquid in the contents rail, loaded once a page needs it.
     pub drip: str
+    /// What happens past the end of a page, loaded once a reader gets there and pushes on.
+    pub burst: str
     /// Adds the script that reloads the page when `bloodline dev` rebuilds.
     pub dev: bool
 }
@@ -50,7 +52,7 @@ pub fn page_html(s: Site, order: [u64], at: u64, look: Look) -> str {
 
 priv fn head(mut o: std.bytes.Bytes, s: Site, p: Page, look: Look) {
     let base = s.cfg.base.clone()
-    wrap(mut o, "<!doctype html><html lang=\"", s.cfg.lang, "\" data-base=\"$base\" data-drip=\"$base${look.drip}\"><head>")
+    wrap(mut o, "<!doctype html><html lang=\"", s.cfg.lang, "\" data-base=\"$base\" data-drip=\"$base${look.drip}\" data-burst=\"$base${look.burst}\"><head>")
     o.push_str("<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">")
     wrap(mut o, "<title>", if p.title == s.cfg.title { p.title } else { "${p.title} · ${s.cfg.title}" }, "</title>")
     meta_tags(mut o, s, p)

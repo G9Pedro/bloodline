@@ -1,0 +1,892 @@
+namespace burst
+
+// Blood from the drop at the end of the contents thread. Scrolling on past the end of a page
+// builds pressure, and the drop swells into a sac until it tears. What comes out stays in the
+// page: liquid that jets, hits the things on it, runs over them and pools; small drops that
+// spatter it; and runs that creep down.
+//
+// Lengths are CSS pixels with y down, and times are seconds. The page script owns the memory,
+// so nothing here allocates.
+
+// What `world` holds.
+/// The size of the canvas.
+pub const WIDE: u64 = 0
+pub const TALL: u64 = 1
+/// The end of the thread, where the sac hangs.
+pub const MOUTH_X: u64 = 2
+pub const MOUTH_Y: u64 = 3
+/// How far the jet reaches.
+pub const REACHES: u64 = 4
+/// From 0, a plain drop, to 1, where the sac tears.
+pub const PRESSURE: u64 = 5
+/// Seconds since the sac tore, or below 0 while it is whole.
+pub const TORN: u64 = 6
+/// The pointer, its speed, and 1 while it is pressed.
+pub const POINTER_X: u64 = 7
+pub const POINTER_Y: u64 = 8
+pub const POINTER_VX: u64 = 9
+pub const POINTER_VY: u64 = 10
+pub const HELD: u64 = 11
+pub const CLOCK: u64 = 12
+/// How far through a heartbeat it is, from 0 to 1, and how hard that beat pushes.
+pub const BEAT: u64 = 13
+pub const THUMP: u64 = 14
+/// How many drops are in use. They are always the first ones.
+pub const LIVE: u64 = 15
+/// How many drops there may be. Slow machines lower it.
+pub const LIMIT: u64 = 16
+/// Drops owed by the jet, in parts.
+priv const OWED: u64 = 17
+/// Everything above this line has been wiped off the page.
+pub const WIPED: u64 = 18
+/// How fast the liquid moves on the whole, for knowing when all is still.
+pub const MOTION: u64 = 19
+/// The sac: its radius, and how far its middle is from the end of the thread. Their speeds follow.
+pub const SAC: u64 = 20
+pub const SAC_X: u64 = 21
+pub const SAC_Y: u64 = 22
+priv const SAC_SPEED: u64 = 3
+/// How hard the reader was scrolling when it tore, from 0, an ooze, to 1.
+pub const FORCE: u64 = 26
+/// How this page bleeds. Each is from -1 to 1, or 0 for plain: the pull of the eddies that bend
+/// drops in the air, where those eddies lie, how high the jet aims, how thin the blood is, and
+/// how wildly the jet swings.
+pub const SWIRL: u64 = 27
+pub const PHASE: u64 = 28
+pub const AIM: u64 = 29
+pub const THIN: u64 = 30
+pub const SWING: u64 = 31
+/// The highest blood may fly, where the canvas ends partway up the page. 0 when it ends at the
+/// top of the page, which blood may leave.
+pub const CEILING: u64 = 32
+/// Where the pointer was at the last step, how much blood is on it, and 1 when it has just
+/// come down on the page.
+pub const WAS_X: u64 = 33
+pub const WAS_Y: u64 = 34
+pub const LOAD: u64 = 35
+pub const SLAP: u64 = 36
+/// Which way this burst goes, from 0 to 5: a hose, a sprinkler, a fan, globs, a pinwheel or a
+/// fountain.
+pub const STYLE: u64 = 37
+pub const WORLD: u64 = 38
+
+/// Numbers for each solid: left, top, right, bottom, how much of the liquid it stops, how hard it
+/// has just been hit, across and down, and how rough it is, from 0 for glass to 1 for paper.
+pub const SOLID: u64 = 8
+/// How rough the bare page is.
+priv const PAGE: f32 = 0.75
+
+pub const LIQUID: f32 = 1.0
+pub const FLYING: f32 = 2.0
+pub const LANDING: f32 = 3.0
+pub const RUNNING: f32 = 4.0
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Drop {
+    pub x: f32
+    pub y: f32
+    /// Height above the page, toward the reader.
+    pub z: f32
+    pub vx: f32
+    pub vy: f32
+    pub vz: f32
+    pub r: f32
+    /// 0 for one that is spent.
+    pub kind: f32
+    pub life: f32
+    pub seed: f32
+    pub was_x: f32
+    pub was_y: f32
+}
+
+/// Something to leave on the page: a splat, or with `seed` below 0 a plain dab.
+@derive(Copy, Default)
+@repr(C)
+pub struct Mark {
+    pub x: f32
+    pub y: f32
+    pub r: f32
+    /// How drawn out it is along `dx`, `dy`.
+    pub stretch: f32
+    pub dx: f32
+    pub dy: f32
+    pub seed: f32
+    pub depth: f32
+    /// How many spines its edge throws, and how far.
+    pub spines: f32
+    pub far: f32
+    /// How much of it breaks off into beads.
+    pub beads: f32
+    pub rough: f32
+}
+
+/// What a drop does when it lands.
+@derive(Copy)
+priv struct Impact {
+    /// How much wider than the drop the splat gets.
+    spread: f32
+    stretch: f32
+    spines: f32
+    far: f32
+    /// How far past the point where it splashes: 0 when it only spreads.
+    splash: f32
+}
+
+// Blood in SI units: its density, surface tension and viscosity at the speeds of a splash, and
+// what a pixel and a pixel a second stand for.
+priv const DENSITY: f32 = 1060.0
+priv const TENSION: f32 = 0.056
+priv const VISCOSITY: f32 = 0.004
+priv const METER: f32 = 0.00032
+priv const PACE: f32 = 0.0052
+
+/// How far liquid drops feel each other, which is also the size of a grid cell.
+pub const REACH: f32 = 15.0
+priv const GRAVITY: f32 = 1500.0
+/// Small drops come down slower, so they get further across the page.
+priv const FLIGHT: f32 = 950.0
+/// How long the jet lasts.
+priv const JET: f32 = 4.2
+priv const NONE: u32 = 4294967295
+/// The crowding the liquid settles at. Below it drops pull together, which rounds its edges.
+priv const REST: f32 = 2.6
+priv const STIFF: f32 = 0.42
+priv const APART: f32 = 0.95
+priv const THICK: f32 = 0.07
+/// The furthest one step of crowding moves a drop.
+priv const MOST: f32 = 3.0
+/// The most neighbors one drop looks at.
+priv const CROWD: u64 = 40
+/// How far the pointer reaches into the liquid.
+priv const TOUCH: f32 = 90.0
+
+/// A number from 0 to 1.
+priv fn roll(mut dice: [u32]) -> f32 {
+    let n = dice[0].to_u64() * 48271 % 2147483647
+    dice[0] = n.to_u32()
+    n.to_f32() / 2147483648.0
+}
+
+/// A number from -1 to 1, more often near 0.
+priv fn sway(mut dice: [u32]) -> f32 {
+    roll(mut dice) + roll(mut dice) - 1.0
+}
+
+/// Close to the sine of a whole turn, for `a` in turns.
+priv fn wave(a: f32) -> f32 {
+    let t = a - std.f32.floor(a)
+    if t < 0.5 { 16.0 * t * (0.5 - t) } else { -16.0 * (t - 0.5) * (1.0 - t) }
+}
+
+priv fn bump(x: f32) -> f32 {
+    std.f32.exp(-x * x)
+}
+
+// The sac
+
+/// The sac's radius at rest: a drop that hardly grows, then more and more.
+priv fn fill_of(p: f32) -> f32 {
+    2.6 + 6.0 * p + 9.0 * p * p + 18.0 * p * p * p * p
+}
+
+/// Moves the sac on by `dt`. It throbs with the heart, swings, and gives way to the pointer.
+/// Returns its radius.
+pub fn swell(mut world: [f32], dt: f32) -> f32 {
+    let p = std.f32.clamp(world[PRESSURE], 0.0, 1.0)
+    let time = std.f32.min(dt, 0.05)
+    world[CLOCK] += time
+    // The heart runs faster as the sac tightens, and beats twice: lub, dub.
+    world[BEAT] += time * std.f32.lerp(0.8, 2.6, if world[TORN] < 0.0 { p } else { 0.6 })
+    if world[BEAT] >= 1.0 { world[BEAT] -= 1.0 }
+    world[THUMP] = bump((world[BEAT] - 0.12) * 14.0) + 0.6 * bump((world[BEAT] - 0.36) * 14.0)
+    let strain = std.f32.smoothstep(0.7, 1.0, p)
+    let goal = if world[TORN] < 0.0 {
+        fill_of(p) * (1.0 + world[THUMP] * (0.03 + 0.08 * p))
+    } else {
+        // It empties through the tear.
+        2.0 + 17.0 * std.f32.max(0.0, 1.0 - world[TORN] / JET) * (0.6 + 0.4 * world[THUMP])
+    }
+    let r = world[SAC]
+    let hang_x = strain * 1.6 * wave(world[CLOCK] * 11.0) + 0.05 * r * wave(world[CLOCK] * 0.6)
+    let hang_y = r * 0.75
+    let (x, y) = (world[MOUTH_X] + world[SAC_X] - world[POINTER_X], world[MOUTH_Y] + world[SAC_Y] - world[POINTER_Y])
+    let away = std.f32.hypot(x, y) + 0.01
+    let poke = std.f32.max(0.0, r + 14.0 - away) * (0.7 + world[HELD])
+    // A quick swipe sends it swinging.
+    let swipe = std.f32.max(0.0, 1.0 - away / (r + 34.0)) * time * 14.0
+    world[SAC_X + SAC_SPEED] += world[POINTER_VX] * swipe
+    world[SAC_Y + SAC_SPEED] += world[POINTER_VY] * swipe
+    for _ in 0..4 {
+        let part = time * 0.25
+        pull(mut world, SAC, goal, 260.0, 13.0, part)
+        pull(mut world, SAC_X, hang_x + x / away * poke, 210.0, 7.0, part)
+        pull(mut world, SAC_Y, hang_y + y / away * poke, 210.0, 7.0, part)
+    }
+    world[SAC] = std.f32.max(1.0, world[SAC])
+    world[SAC]
+}
+
+priv fn pull(mut world: [f32], i: u64, goal: f32, stiff: f32, drag: f32, dt: f32) {
+    world[i + SAC_SPEED] += (stiff * (goal - world[i]) - drag * world[i + SAC_SPEED]) * dt
+    world[i] += world[i + SAC_SPEED] * dt
+}
+
+// The blood
+
+priv fn add(mut drops: [Drop], mut world: [f32], move drop: Drop) {
+    let live = world[LIVE].to_u64()
+    if live >= drops.len() || world[LIVE] >= world[LIMIT] { return }
+    drops[live] = drop
+    world[LIVE] += 1.0
+}
+
+/// The side with more room, which the jet goes to.
+priv fn side_of(world: [f32]) -> f32 {
+    if world[MOUTH_X] > world[WIDE] * 0.5 { -1.0 } else { 1.0 }
+}
+
+/// Tears the sac. What it held flies off all around, most of it across the page.
+pub fn open(mut drops: [Drop], mut world: [f32], mut dice: [u32]) {
+    world[TORN] = 0.0
+    world[OWED] = 0.0
+    let side = side_of(world)
+    let force = world[FORCE]
+    let best = std.f32.sqrt(GRAVITY * world[REACHES]) * std.f32.lerp(0.6, 1.3, force)
+    for _ in 0..(world[LIMIT] * std.f32.lerp(0.014, 0.034, force)).to_u64() {
+        let vx = (side * 0.35 + 0.75 * sway(mut dice)) * best
+        let vy = (sway(mut dice) * 0.6 - 0.3) * best
+        spill(mut drops, mut world, mut dice, vx, vy)
+    }
+    // The blast already goes the way the jet will, a little ahead of it.
+    for _ in 0..(world[LIMIT] * std.f32.lerp(0.02, 0.08, force)).to_u64() {
+        let ahead = roll(mut dice) * 1.5
+        let (turn, power) = aim_of(world, mut dice, ahead)
+        let v = best * power * (0.35 + 1.0 * roll(mut dice))
+        let vx = side * v * wave(turn + 0.25) + sway(mut dice) * best * 0.3
+        let vy = -v * wave(turn) + sway(mut dice) * best * 0.3
+        spatter(mut drops, mut world, mut dice, vx, vy)
+    }
+}
+
+/// Works out a landing from the size of the drop, its speed and angle, the surface, and how thin
+/// the blood is.
+priv fn impact_of(d: Drop, rough: f32, thin: f32) -> Impact {
+    let flat = std.f32.hypot(d.vx, d.vy)
+    let speed = std.f32.hypot(flat, d.vz) + 1.0
+    let (wide, fast) = (2.0 * d.r * METER, speed * PACE)
+    let weber = DENSITY * fast * fast * wide / (TENSION * (1.0 - 0.35 * thin))
+    let reynolds = DENSITY * fast * wide / (VISCOSITY * (1.0 - 0.7 * thin))
+    let root = std.f32.sqrt(weber)
+    // A stain is as much longer than wide as the drop came in flat (Balthazard).
+    let steep = std.f32.clamp(std.f32.abs(d.vz) / speed, 0.24, 1.0)
+    Impact {
+        // Viscosity stops the spreading (Scheller and Bousfield).
+        spread: 0.61 * sixth_root(reynolds * root),
+        stretch: 1.0 / steep,
+        // Spines on paper (Hulse-Smith, Mehdizadeh and Chandra). Glass gives hardly any.
+        spines: std.f32.min(30.0, 0.76 * root * steep * steep * steep * (0.35 + 1.1 * rough)),
+        far: std.f32.min(2.4, root * 0.075 * (0.5 + 0.7 * rough)),
+        // The edge breaks up above this (Mundo, Sommerfeld and Tropea).
+        splash: std.f32.max(0.0, root * std.f32.sqrt(std.f32.sqrt(reynolds)) - 57.7),
+    }
+}
+
+/// Close to `x` to the power of a sixth: an eighth, a 32nd, a 128th and so on add up to it.
+priv fn sixth_root(x: f32) -> f32 {
+    let (part, all): (f32, f32) = (std.f32.sqrt(x), 1.0)
+    for _ in 0..4 {
+        part = std.f32.sqrt(std.f32.sqrt(part))
+        all *= part
+    }
+    all
+}
+
+/// How rough the page is at a point.
+priv fn surface_at(solids: [f32], x: f32, y: f32) -> f32 {
+    for k in 0..solids.len() / SOLID {
+        let at = k * SOLID
+        if x > solids[at] && x < solids[at + 2] && y > solids[at + 1] && y < solids[at + 3] { return solids[at + 7] }
+    }
+    PAGE
+}
+
+/// How deep blood can lie before it runs.
+priv fn hold_of(rough: f32) -> f32 {
+    0.7 + 1.6 * rough
+}
+
+/// Adds one drop of liquid inside the sac.
+priv fn spill(mut drops: [Drop], mut world: [f32], mut dice: [u32], vx: f32, vy: f32) {
+    let x = world[MOUTH_X] + world[SAC_X] + sway(mut dice) * world[SAC] * 0.7
+    let y = world[MOUTH_Y] + world[SAC_Y] + sway(mut dice) * world[SAC] * 0.7
+    add(mut drops, mut world, Drop {
+        x, y, z: 0.0, vx, vy, vz: 0.0, r: REACH, kind: LIQUID, life: 0.0,
+        seed: roll(mut dice), was_x: x, was_y: y,
+    })
+}
+
+/// Adds one small drop that lands on the page after a moment. Most are specks.
+priv fn spatter(mut drops: [Drop], mut world: [f32], mut dice: [u32], vx: f32, vy: f32) {
+    let (x, y) = (world[MOUTH_X] + world[SAC_X], world[MOUTH_Y] + world[SAC_Y])
+    fling(mut drops, mut world, mut dice, x, y, vx, vy, 9.0)
+}
+
+priv fn fling(mut drops: [Drop], mut world: [f32], mut dice: [u32], x: f32, y: f32, vx: f32, vy: f32, most: f32) {
+    let size = roll(mut dice)
+    add(mut drops, mut world, Drop {
+        x, y, z: 1.0, vx, vy, vz: 180.0 + 560.0 * roll(mut dice),
+        r: 0.9 + most * size * size * size * size * (if roll(mut dice) < 0.1 { 1.5 } else { 0.9 }), kind: FLYING, life: 0.0,
+        seed: roll(mut dice), was_x: x, was_y: y,
+    })
+}
+
+/// Where the jet points at a moment, in turns up from level, and how hard it pushes.
+priv fn aim_of(world: [f32], mut dice: [u32], t: f32) -> (f32, f32) {
+    let (style, phase, swing) = (world[STYLE], world[PHASE], world[SWING])
+    if style == 1.0 { return (0.05 + 0.2 * wave(t * (0.9 + 0.3 * swing) + phase), 1.0) }
+    if style == 2.0 { return (-0.12 + 0.36 * roll(mut dice), 0.5 + 0.7 * roll(mut dice)) }
+    if style == 3.0 {
+        // One place for each spurt.
+        let k = std.f32.floor(t * 3.2) * 0.618 + phase
+        return (0.05 + 0.17 * wave(k) + 0.012 * sway(mut dice), 0.75 + 0.45 * wave(k * 1.7))
+    }
+    if style == 4.0 { return (t * (1.3 + 0.4 * swing) + phase, 0.45 + 0.17 * t) }
+    if style == 5.0 { return (0.235 - 0.13 * roll(mut dice), 1.15) }
+    (0.08 + 0.05 * world[AIM] + (0.08 + 0.05 * swing) * wave(t * (0.43 + 0.25 * swing) + phase), 1.0)
+}
+
+/// The jet after the tear. It spurts with the heart, swings like a loose hose, and dies down to
+/// a dribble.
+priv fn bleed(mut drops: [Drop], mut world: [f32], mut dice: [u32], dt: f32) {
+    let t = world[TORN]
+    if t < 0.0 {
+        // Close to tearing, the sac already spits.
+        if world[PRESSURE] > 0.62 && roll(mut dice) < (world[PRESSURE] - 0.6) * 16.0 * dt {
+            let lean = sway(mut dice) * 420.0
+            let up = -60.0 - 240.0 * roll(mut dice)
+            spatter(mut drops, mut world, mut dice, lean, up)
+        }
+        return
+    }
+    world[TORN] = t + dt
+    if t > JET { return }
+    let fade = 1.0 - t / JET
+    let spurt = 0.22 + world[THUMP]
+    let side = side_of(world)
+    let force = world[FORCE]
+    let speed = std.f32.sqrt(GRAVITY * world[REACHES] * fade * std.f32.min(1.0, 0.1 + spurt)) * std.f32.lerp(0.75, 1.15, force)
+    // It pushes back on the sac.
+    world[SAC_X + SAC_SPEED] -= side * speed * spurt * dt * 1.6
+    world[OWED] += world[LIMIT] * 0.13 * spurt * (0.25 + 0.75 * fade) * dt
+    while world[OWED] >= 1.0 {
+        world[OWED] -= 1.0
+        let (turn, power) = aim_of(world, mut dice, t)
+        let v = speed * power * (0.55 + 0.5 * roll(mut dice))
+        let vx = side * v * wave(turn + 0.25) + sway(mut dice) * speed * 0.12
+        let vy = -v * wave(turn) + sway(mut dice) * speed * 0.12
+        if roll(mut dice) < std.f32.lerp(0.5, 0.72, force) {
+            let vx = vx * (0.45 + 0.9 * roll(mut dice))
+            let vy = vy * (0.45 + 0.9 * roll(mut dice))
+            spatter(mut drops, mut world, mut dice, vx, vy)
+        } else {
+            spill(mut drops, mut world, mut dice, vx, vy)
+        }
+    }
+}
+
+/// Moves everything on by `dt`. `solids` holds `SOLID` numbers for each thing on the page. Returns
+/// how many marks were left. `soak` is how deep blood lies in each grid cell,
+/// `rooms` are the pictures it can get into, and `notes` gets what there is to hear.
+pub fn step(mut drops: [Drop], mut heads: [u32], mut next: [u32], mut marks: [Mark], mut solids: [f32], mut soak: [f32], mut rooms: [f32], mut notes: [f32], mut world: [f32], mut dice: [u32], dt: f32) -> u32 {
+    let made: u64 = 0
+    let time = std.f32.min(dt, 0.034) * 0.5
+    world[MOTION] = 0.0
+    notes[0] = 0.0
+    if time <= 0.0 { return 0 }
+    overflow(mut drops, mut world, mut rooms, mut dice, std.f32.min(dt, 0.034))
+    made = finger(mut drops, mut marks, mut soak, mut notes, mut world, mut dice, made)
+    for _ in 0..2 {
+        bleed(mut drops, mut world, mut dice, time)
+        made = travel(mut drops, mut marks, solids, mut soak, mut rooms, mut notes, mut world, mut dice, made, time)
+        sweep(mut drops, mut world)
+        sort(mut drops, mut heads, mut next, world)
+        relax(mut drops, heads, next, world, time)
+        settle(mut drops, mut solids, rooms, mut notes, mut world, mut dice, time)
+    }
+    made.to_u32()
+}
+
+priv fn mark(mut marks: [Mark], made: u64, move m: Mark) -> u64 {
+    if made >= marks.len() { return made }
+    marks[made] = m
+    made + 1
+}
+
+/// The most blood the pointer carries.
+priv const FULL: f32 = 3.0
+
+/// The pointer is a finger: it takes blood from where it goes, leaves it in streaks until it runs
+/// dry, throws drops when it moves fast, and splashes what it comes down on.
+priv fn finger(mut drops: [Drop], mut marks: [Mark], mut soak: [f32], mut notes: [f32], mut world: [f32], mut dice: [u32], from: u64) -> u64 {
+    let made = from
+    let (to_x, to_y) = (world[POINTER_X], world[POINTER_Y])
+    let (x, y) = (to_x - world[WAS_X], to_y - world[WAS_Y])
+    let slapped = world[SLAP] > 0.0
+    let far = std.f32.hypot(x, y)
+    world[SLAP] = 0.0
+    world[WAS_X] = to_x
+    world[WAS_Y] = to_y
+    if world[TORN] < 0.0 || world[WIPED] > 0.0 || to_x < 0.0 || to_y < 0.0 || to_x > world[WIDE] || to_y > world[TALL] { return made }
+    let (columns, rows) = (across(world), down(world))
+    if slapped {
+        let here = cell(to_y, rows) * columns + cell(to_x, columns)
+        let wet = world[LOAD] + soak[here] * 2.0
+        if wet > 0.1 {
+            note(mut notes, SLAPS, to_x, 6.0, 900.0)
+            for _ in 0..(10.0 + std.f32.min(40.0, wet * 16.0)).to_u64() {
+                let (size, hard) = (roll(mut dice), 250.0 + 750.0 * roll(mut dice))
+                add(mut drops, mut world, Drop {
+                    x: to_x, y: to_y, z: 1.0, vx: sway(mut dice) * hard, vy: sway(mut dice) * hard - 120.0,
+                    vz: 80.0 + 260.0 * roll(mut dice), r: 0.8 + 4.2 * size * size * size, kind: FLYING,
+                    life: 0.0, seed: roll(mut dice), was_x: to_x, was_y: to_y,
+                })
+            }
+            add(mut drops, mut world, Drop {
+                x: to_x, y: to_y, z: 0.0, vx: 0.0, vy: 0.0, vz: -900.0, r: 2.5 + std.f32.min(3.5, wet),
+                kind: LANDING, life: 0.0, seed: roll(mut dice), was_x: to_x, was_y: to_y,
+            })
+            world[LOAD] *= 0.5
+        }
+    }
+    if far < 0.5 || far > 900.0 { return made }
+    let steps = std.f32.min(90.0, far / 3.0 + 1.0).to_u64()
+    let pace = far / steps.to_f32()
+    let wide = 1.0 + 0.7 * world[HELD]
+    let speed = std.f32.hypot(world[POINTER_VX], world[POINTER_VY])
+    for k in 0..steps {
+        let part = (k + 1).to_f32() / steps.to_f32()
+        let (at_x, at_y) = (to_x - x * (1.0 - part), to_y - y * (1.0 - part))
+        if at_x < 0.0 || at_y < 0.0 { continue }
+        let here = cell(at_y, rows) * columns + cell(at_x, columns)
+        let take = std.f32.min(soak[here], pace * 0.035 * (1.0 - world[LOAD] / FULL))
+        soak[here] -= take
+        world[LOAD] += take
+        let load = world[LOAD]
+        if load < 0.04 { continue }
+        world[LOAD] -= load * pace * 0.0045
+        // The ridges of a fingertip. Each fades in and out along the way, and they thin out as
+        // it runs dry.
+        let r = wide * (1.7 + 2.9 * std.f32.sqrt(load))
+        let way = (at_x + at_y * 0.7) / 130.0
+        for ridge in 0..5 {
+            let lane = ridge.to_f32() - 2.0
+            let full = 0.55 + 0.45 * wave(way + lane * 0.37) + 0.3 * wave(way * 2.7 - lane * 0.21) + load * 0.5 - 0.1 * lane * lane
+            if full < 0.3 { continue }
+            let side = lane * r * 0.62 + wave(way * 0.6 + lane * 0.13) * 1.2
+            made = mark(mut marks, made, Mark {
+                x: at_x - y / far * side, y: at_y + x / far * side, r: r * 0.42 * std.f32.min(1.25, 0.5 + 0.6 * full),
+                stretch: 2.2, dx: x / far, dy: y / far, seed: -1.0,
+                depth: std.f32.min(0.95, 0.42 + 0.2 * full + 0.12 * load), spines: 0.0, far: 0.0, beads: 0.0, rough: PAGE,
+            })
+        }
+        if speed > 700.0 && load > 0.12 && roll(mut dice) < pace * 0.022 {
+            let (size, keep) = (roll(mut dice), 0.35 + 0.6 * roll(mut dice))
+            add(mut drops, mut world, Drop {
+                x: at_x, y: at_y, z: 1.0, vx: world[POINTER_VX] * keep + sway(mut dice) * speed * 0.2,
+                vy: world[POINTER_VY] * keep + sway(mut dice) * speed * 0.2, vz: 60.0 + 260.0 * roll(mut dice),
+                r: 0.8 + 3.0 * size * size * size, kind: FLYING, life: 0.0, seed: roll(mut dice),
+                was_x: at_x, was_y: at_y,
+            })
+            world[LOAD] -= 0.02
+        }
+    }
+    made
+}
+
+/// Moves each drop on its own.
+priv fn travel(mut drops: [Drop], mut marks: [Mark], solids: [f32], mut soak: [f32], mut rooms: [f32], mut notes: [f32], mut world: [f32], mut dice: [u32], from: u64, dt: f32) -> u64 {
+    let made = from
+    let (columns, rows) = (across(world), down(world))
+    for i in 0..world[LIVE].to_u64() {
+        let d = drops[i]
+        if d.kind >= INSIDE {
+            made = haunt(mut d, mut marks, mut rooms, mut notes, mut dice, made, dt)
+            if d.y < world[WIPED] { d.kind = 0.0 }
+            drops[i] = d
+            continue
+        }
+        d.was_x = d.x
+        d.was_y = d.y
+        if d.kind == LIQUID {
+            d.vy += GRAVITY * dt
+            touch(mut d, world, dt)
+            d.vy = below_ceiling(d, world)
+            let speed = std.f32.hypot(d.vx, d.vy)
+            if speed > 1900.0 {
+                d.vx *= 1900.0 / speed
+                d.vy *= 1900.0 / speed
+            }
+            d.x += d.vx * dt
+            d.y += d.vy * dt
+        } else if d.kind == FLYING {
+            // Eddies as wide as a hand bend it, so spatter comes down in curls.
+            let bend = 1500.0 * world[SWIRL] * dt
+            d.vx += bend * wave(d.y / 310.0 + world[PHASE] + world[CLOCK] * 0.11)
+            d.vy += FLIGHT * dt + bend * wave(d.x / 270.0 - world[PHASE])
+            d.vy = below_ceiling(d, world)
+            d.vz -= 1300.0 * dt
+            d.x += d.vx * dt
+            d.y += d.vy * dt
+            d.z += d.vz * dt
+            let room = if d.z <= 0.0 { room_at(rooms, d.x, d.y) } else { rooms.len() }
+            if d.z <= 0.0 && room < rooms.len() / ROOM && roll(mut dice) < 0.84 {
+                // Most go through the glass.
+                enter(mut d, rooms, room, mut dice, 0.0)
+            } else if d.z <= 0.0 && d.life < 4.0 && soak[cell(d.y, rows) * columns + cell(d.x, columns)] > 0.2 && roll(mut dice) < 0.85 {
+                // It bounces off what is there already, on to a clean place.
+                d.z = 1.0
+                d.vz = 260.0 + 260.0 * roll(mut dice)
+                d.vy = -std.f32.abs(d.vy) * 0.5 - 160.0 * roll(mut dice)
+                d.vx += sway(mut dice) * 420.0
+                d.life += 1.0
+            } else if d.z <= 0.0 {
+                d.z = 0.0
+                d.kind = LANDING
+                d.life = 0.0
+                // What breaks off flies on ahead, and lands by the same rules.
+                let hit = impact_of(d, surface_at(solids, d.x, d.y), world[THIN])
+                let pieces = std.f32.min(4.0, hit.splash * 0.018).to_u64()
+                let speed = std.f32.hypot(d.vx, d.vy)
+                if d.r > 1.6 || roll(mut dice) < 0.12 {
+                    let wet = soak[cell(d.y, rows) * columns + cell(d.x, columns)] > 0.6
+                    note(mut notes, if wet { PLOP } else { SPLAT }, d.x, d.r, std.f32.hypot(speed, d.vz))
+                }
+                for _ in 0..pieces {
+                    let keep = 0.2 + 0.75 * roll(mut dice)
+                    let (x, y) = (sway(mut dice) * speed * 0.45, sway(mut dice) * speed * 0.45)
+                    add(mut drops, mut world, Drop {
+                        x: d.x, y: d.y, z: 1.0, vx: d.vx * keep + x, vy: d.vy * keep + y,
+                        vz: std.f32.abs(d.vz) * (0.15 + 0.4 * roll(mut dice)),
+                        r: d.r * (0.1 + 0.2 * roll(mut dice)), kind: FLYING, life: 0.0,
+                        seed: roll(mut dice), was_x: d.x, was_y: d.y,
+                    })
+                }
+            }
+        } else if d.kind == LANDING {
+            let rough = surface_at(solids, d.x, d.y)
+            let hit = impact_of(d, rough, world[THIN])
+            let flat = std.f32.hypot(d.vx, d.vy) + 0.01
+            // It spreads as fast as it came in, within about a tenth of a second.
+            d.life += dt * (6.0 + 0.012 * std.f32.hypot(flat, d.vz))
+            let to_go = 1.0 - std.f32.min(1.0, d.life)
+            let grown = 1.0 - to_go * to_go
+            let wide = d.r * hit.spread * 0.42
+            let volume = 4.19 * d.r * d.r * d.r
+            let deep = volume / (3.14 * wide * wide * hit.stretch + 1.0)
+            made = mark(mut marks, made, Mark {
+                x: d.x + d.vx / flat * wide * (hit.stretch - 1.0) * grown * 0.5,
+                y: d.y + d.vy / flat * wide * (hit.stretch - 1.0) * grown * 0.5,
+                r: std.f32.max(0.9, wide * (0.4 + 0.6 * grown)),
+                stretch: 1.0 + (hit.stretch - 1.0) * grown,
+                dx: d.vx / flat, dy: d.vy / flat,
+                seed: d.seed, depth: std.f32.clamp(0.62 + deep * 0.16, 0.65, 1.5),
+                spines: hit.spines, far: hit.far * grown, beads: std.f32.min(1.0, hit.splash * 0.008), rough,
+            })
+            if d.life >= 1.0 {
+                d.kind = 0.0
+                // All of the splat is there for a finger to pick up.
+                for k in 0..5 {
+                    let along = (k.to_f32() * 0.5 - 1.0) * wide * hit.stretch
+                    let under = cell(d.y + d.vy / flat * along, rows) * columns + cell(d.x + d.vx / flat * along, columns)
+                    soak[under] = std.f32.max(soak[under], std.f32.min(0.3, 0.06 * wide))
+                }
+                // The page takes up what it can. The rest runs.
+                let here = cell(d.y, rows) * columns + cell(d.x, columns)
+                soak[here] += volume / std.f32.max(REACH * REACH, 3.14 * wide * wide * hit.stretch)
+                let over = soak[here] - hold_of(rough)
+                if over > 0.0 {
+                    soak[here] -= over
+                    d.kind = RUNNING
+                    d.r = std.f32.min(4.6, 1.3 + over * 0.8)
+                    d.life = 0.1 + 0.5 * roll(mut dice)
+                    d.y += wide * 0.4
+                    d.vx = 0.0
+                    d.vy = 0.0
+                }
+            }
+        } else if d.kind == RUNNING {
+            // A run is a film on a wall: its speed goes with the square of its depth (Nusselt). It
+            // sticks and lets go, drinks from wet spots, and leaves itself behind on dry ones.
+            let rough = surface_at(solids, d.x, d.y)
+            let here = cell(d.y, rows) * columns + cell(d.x, columns)
+            let wet = soak[here] > 0.35
+            d.life -= dt
+            if d.life <= 0.0 {
+                let go = roll(mut dice)
+                d.vy = if go < 0.15 + 0.3 * rough && !wet { 2.0 } else { d.r * d.r * (5.0 + 6.0 * go) * (1.3 - 0.5 * rough) }
+                d.vy *= (1.0 + 0.5 * world[THIN]) * (if wet { 1.6 } else { 1.0 })
+                d.life = 0.08 + 0.3 * roll(mut dice)
+                d.vx = sway(mut dice) * (3.0 + 9.0 * rough)
+            }
+            d.z += (d.vy - d.z) * std.f32.min(1.0, dt * 9.0)
+            let fall = d.z * dt
+            d.y += fall
+            // What comes to the top of a picture mostly pours into it.
+            let room = room_at(rooms, d.x, d.y)
+            if room < rooms.len() / ROOM && d.y - fall < rooms[room * ROOM + TOP] && d.seed < 0.8 {
+                let deep = 2.5 * roll(mut dice)
+                d.r *= 1.6
+                enter(mut d, rooms, room, mut dice, deep)
+                d.vz *= 0.1
+                drops[i] = d
+                continue
+            }
+            d.x += d.vx * dt * std.f32.min(1.0, d.z / 40.0)
+            // The pointer pushes runs aside.
+            let close = std.f32.max(0.0, 1.0 - std.f32.hypot(world[POINTER_X] - d.x, world[POINTER_Y] - d.y) / 34.0)
+            d.x += world[POINTER_VX] * dt * close * 0.7
+            d.y += world[POINTER_VY] * dt * close * 0.4
+            if wet {
+                let sip = std.f32.min(soak[here], fall * 0.02)
+                soak[here] -= sip
+                d.r = std.f32.min(5.0, d.r + sip * 0.7)
+            } else {
+                soak[here] += fall * 0.003
+                d.r -= fall * (0.004 + 0.006 * rough)
+            }
+            made = mark(mut marks, made, Mark {
+                x: d.x, y: d.y, r: d.r * 0.95, stretch: 1.0, dx: 0.0, dy: 1.0, seed: -1.0,
+                depth: std.f32.min(1.1, 0.6 + d.r * 0.09), spines: 0.0, far: 0.0, beads: 0.0, rough,
+            })
+            if d.y > world[TALL] - 4.0 {
+                note(mut notes, PLOP, d.x, d.r, 160.0)
+                d.kind = 0.0
+            }
+            if d.r < 1.1 { d.kind = 0.0 }
+        }
+        if d.kind != LIQUID && (d.x < -60.0 || d.x > world[WIDE] + 60.0 || d.y > world[TALL] + 60.0) { d.kind = 0.0 }
+        // Wiping pushes liquid down ahead of it and takes the rest.
+        if d.y < world[WIPED] {
+            if d.kind == LIQUID && d.y > world[WIPED] - 70.0 { d.vy = std.f32.max(d.vy, 1700.0) } else { d.kind = 0.0 }
+        }
+        drops[i] = d
+    }
+    made
+}
+
+/// A drop's speed down, held to what tops out under the ceiling, so no stain is cut off there.
+priv fn below_ceiling(d: Drop, world: [f32]) -> f32 {
+    if world[CEILING] <= 0.0 { return d.vy }
+    std.f32.max(d.vy, -std.f32.sqrt(2.0 * FLIGHT * std.f32.max(0.0, d.y - world[CEILING])))
+}
+
+/// The pointer drags liquid along. Pressed, it gathers it up, and letting go throws it.
+priv fn touch(mut d: Drop, world: [f32], dt: f32) {
+    let (x, y) = (world[POINTER_X] - d.x, world[POINTER_Y] - d.y)
+    let reach = std.f32.lerp(TOUCH, TOUCH * 2.2, world[HELD])
+    let away = std.f32.hypot(x, y)
+    if away >= reach { return }
+    let near = 1.0 - away / reach
+    let grip = std.f32.min(1.0, near * dt * std.f32.lerp(34.0, 30.0, world[HELD]))
+    let pull = world[HELD] * 9.0
+    let still = std.f32.hypot(world[POINTER_VX], world[POINTER_VY]) < 20.0
+    if still && world[HELD] < 0.5 { return }
+    d.vx += (world[POINTER_VX] + x * pull - d.vx) * grip
+    d.vy += (world[POINTER_VY] + y * pull - d.vy) * grip
+    if world[HELD] > 0.5 { d.vy -= GRAVITY * dt * std.f32.min(1.0, near * 2.5) }
+}
+
+/// Drops the spent ones by moving the last into their place.
+priv fn sweep(mut drops: [Drop], mut world: [f32]) {
+    let live = world[LIVE].to_u64()
+    let i: u64 = 0
+    while i < live {
+        if drops[i].kind == 0.0 {
+            live -= 1
+            drops[i] = drops[live]
+        } else {
+            i += 1
+        }
+    }
+    world[LIVE] = live.to_f32()
+}
+
+priv fn across(world: [f32]) -> u64 { (world[WIDE] / REACH).to_u64() + 1 }
+priv fn down(world: [f32]) -> u64 { (world[TALL] / REACH).to_u64() + 1 }
+
+priv fn cell(at: f32, count: u64) -> u64 {
+    std.num.min(std.f32.max(0.0, at / REACH).to_u64(), count - 1)
+}
+
+/// Files the liquid drops by grid cell: `heads` has the first in each, `next` the one after.
+priv fn sort(mut drops: [Drop], mut heads: [u32], mut next: [u32], world: [f32]) {
+    let (columns, rows) = (across(world), down(world))
+    for i in 0..columns * rows { heads[i] = NONE }
+    for i in 0..world[LIVE].to_u64() {
+        if drops[i].kind != LIQUID { continue }
+        let at = cell(drops[i].y, rows) * columns + cell(drops[i].x, columns)
+        next[i] = heads[at]
+        heads[at] = i.to_u32()
+    }
+}
+
+/// Keeps the liquid together and incompressible: double density relaxation, after Clavet,
+/// Beaudoin and Poulin (2005).
+priv fn relax(mut drops: [Drop], heads: [u32], next: [u32], world: [f32], dt: f32) {
+    let (columns, rows) = (across(world), down(world))
+    let who: [u32; 40] = [0; 40]
+    let closeness: [f32; 40] = [0.0; 40]
+    for i in 0..world[LIVE].to_u64() {
+        let me = drops[i]
+        if me.kind != LIQUID { continue }
+        let found: u64 = 0
+        let dense: f32 = 0.0
+        let near: f32 = 0.0
+        let (column, row) = (cell(me.x, columns), cell(me.y, rows))
+        let first = if column == 0 { 0 } else { column - 1 }
+        for r in (if row == 0 { 0 } else { row - 1 })..std.num.min(row + 2, rows) {
+            for c in first..std.num.min(column + 2, columns) {
+                let j = heads[r * columns + c]
+                while j != NONE && found < CROWD {
+                    let k = j.to_u64()
+                    j = next[k]
+                    if k == i { continue }
+                    let (x, y) = (drops[k].x - me.x, drops[k].y - me.y)
+                    let square = x * x + y * y
+                    if square >= REACH * REACH { continue }
+                    let q = 1.0 - std.f32.sqrt(square) / REACH
+                    dense += q * q
+                    near += q * q * q
+                    who[found] = k.to_u32()
+                    closeness[found] = q
+                    found += 1
+                }
+            }
+        }
+        let press = std.f32.clamp((dense - REST) * STIFF, -0.5, 2.5)
+        let push = std.f32.min(near * APART, 4.0)
+        let (moved_x, moved_y): (f32, f32) = (0.0, 0.0)
+        for n in 0..found {
+            let k = who[n].to_u64()
+            let q = closeness[n]
+            let away = std.f32.max(0.01, (1.0 - q) * REACH)
+            let force = 0.5 * q * (press + push * q) / away
+            let drag = THICK * (1.0 - 0.7 * world[THIN]) * q * dt
+            let x = (drops[k].x - me.x) * force - (drops[k].vx - me.vx) * drag
+            let y = (drops[k].y - me.y) * force - (drops[k].vy - me.vy) * drag
+            drops[k].x += x
+            drops[k].y += y
+            moved_x -= x
+            moved_y -= y
+        }
+        // Crowded drops part over a few steps instead of blowing up.
+        drops[i].x += std.f32.clamp(moved_x, -MOST, MOST)
+        drops[i].y += std.f32.clamp(moved_y, -MOST, MOST)
+    }
+}
+
+/// Stops the liquid at the page's edges and the things on it, and takes its speed from how far it
+/// got. Hitting something hard spatters it and gives it a knock.
+priv fn settle(mut drops: [Drop], mut solids: [f32], rooms: [f32], mut notes: [f32], mut world: [f32], mut dice: [u32], dt: f32) {
+    let floor = world[TALL] - 3.0
+    // Once the jet is done the pool drains to a shallow one.
+    let drain = if world[TORN] > JET + 1.0 && world[LIVE] > world[LIMIT] * 0.14 { 0.5 * dt } else { 0.0 }
+    let wiped = world[WIPED] > 0.0
+    let (moving, count): (f32, f32) = (0.0, 0.0)
+    let live = world[LIVE].to_u64()
+    for i in 0..live {
+        let d = drops[i]
+        if d.kind != LIQUID { continue }
+        let (slip_x, slip_y): (f32, f32) = (1.0, 1.0)
+        if d.y > floor {
+            if wiped || roll(mut dice) < drain { d.kind = 0.0 }
+            d.y = floor - roll(mut dice) * 0.1
+            slip_x = 0.985
+        }
+        d.x = std.f32.clamp(d.x, 3.0, world[WIDE] - 3.0)
+        if !wiped {
+            for k in 0..solids.len() / SOLID {
+                let at = k * SOLID
+                if d.x <= solids[at] || d.x >= solids[at + 2] || d.y <= solids[at + 1] || d.y >= solids[at + 3] { continue }
+                // Words let some of it through: each drop is caught by the same lines each time.
+                let chance = d.seed * 61.0 + k.to_f32() * 0.377
+                if chance - std.f32.floor(chance) > solids[at + 4] { continue }
+                let (vx, vy) = ((d.x - d.was_x) / dt, (d.y - d.was_y) / dt)
+                let hard: f32 = 0.0
+                let whole = solids[at + 4] >= 1.0
+                if d.was_y <= solids[at + 1] || !whole && vy > 0.0 {
+                    hard = vy
+                    d.y = solids[at + 1] - 0.01
+                    slip_x = 0.97
+                } else if d.was_x >= solids[at + 2] {
+                    hard = -vx
+                    d.x = solids[at + 2] + 0.01
+                    slip_y = 0.95
+                } else if d.was_x <= solids[at] {
+                    hard = vx
+                    d.x = solids[at] - 0.01
+                    slip_y = 0.95
+                } else if d.was_y >= solids[at + 3] {
+                    hard = -vy
+                    d.y = solids[at + 3] + 0.01
+                } else if whole {
+                    // Pushed in by the rest: out through the top or the nearer side.
+                    let (l, r, t) = (d.x - solids[at], solids[at + 2] - d.x, d.y - solids[at + 1])
+                    if t < l && t < r { d.y = solids[at + 1] - 0.01 } else if l < r { d.x = solids[at] - 0.01 } else { d.x = solids[at + 2] + 0.01 }
+                    d.was_x = d.x
+                    d.was_y = d.y
+                }
+                let room = if whole { room_at(rooms, d.x, std.f32.clamp(d.y, solids[at + 1] + 2.0, solids[at + 3] - 2.0)) } else { rooms.len() }
+                if hard > 260.0 {
+                    if roll(mut dice) < 0.1 { note(mut notes, SPLAT, d.x, 3.0 + 5.0 * roll(mut dice), hard) }
+                    solids[at + 5] += vx * 0.001
+                    solids[at + 6] += vy * 0.001
+                    // Part of it splashes on, over the face of what it hit.
+                    if roll(mut dice) < 0.3 {
+                        let keep = 0.15 + 0.4 * roll(mut dice)
+                        let (across, along) = (sway(mut dice) * hard * 0.4, sway(mut dice) * hard * 0.4 - 60.0)
+                        fling(mut drops, mut world, mut dice, d.x, d.y, vx * keep + across, vy * keep + along, 6.0)
+                    }
+                    // Part of it bursts where it hit.
+                    if roll(mut dice) < 0.12 {
+                        add(mut drops, mut world, Drop {
+                            x: d.x, y: d.y, z: 0.0, vx, vy, vz: -hard, r: 1.5 + 4.5 * roll(mut dice),
+                            kind: LANDING, life: 0.0, seed: roll(mut dice), was_x: d.x, was_y: d.y,
+                        })
+                    }
+                } else if room < rooms.len() / ROOM && roll(mut dice) < 2.6 * dt {
+                    // It gets in over the frame, and falls somewhere in the room.
+                    d.r = 2.0 + 5.0 * roll(mut dice)
+                    d.y = std.f32.clamp(d.y, solids[at + 1] + 1.0, solids[at + 3] - 1.0)
+                    let deep = 3.5 * roll(mut dice)
+                    enter(mut d, rooms, room, mut dice, deep)
+                    d.vz *= 0.15
+                    drops[i] = d
+                    break
+                } else if roll(mut dice) < (if room < rooms.len() / ROOM { 0.06 } else if whole { 0.4 } else { 1.1 }) * dt {
+                    // Little stays for good: it finds its way over the front and runs down.
+                    d.kind = if roll(mut dice) < 0.1 { RUNNING } else { 0.0 }
+                    let size = roll(mut dice)
+                    d.r = 1.2 + 2.9 * size * size
+                    d.y += 3.0
+                    d.vy = 0.0
+                    d.z = 0.0
+                    d.life = 0.0
+                }
+            }
+        }
+        if d.kind >= INSIDE { continue }
+        d.vx = std.f32.clamp((d.x - d.was_x) / dt, -2400.0, 2400.0) * slip_x
+        d.vy = std.f32.clamp((d.y - d.was_y) / dt, -1500.0, 2400.0) * slip_y
+        // Slow liquid clings to the page, so a pool comes to rest.
+        let speed = std.f32.hypot(d.vx, d.vy)
+        let cling = 0.8 + 0.2 * std.f32.smoothstep(0.0, 90.0, speed)
+        d.vx *= cling
+        d.vy *= cling
+        moving += speed
+        count += 1.0
+        drops[i] = d
+    }
+    world[MOTION] = moving / std.f32.max(1.0, count)
+}

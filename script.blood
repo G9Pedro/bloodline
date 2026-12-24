@@ -117,6 +117,47 @@ const settle = () => { thread(); spy() };
 addEventListener('resize', settle);
 new ResizeObserver(settle).observe(d.body);
 
+// Past the end of a page, scrolling on swells the drop at the end of the thread until it bursts.
+// `burst_script` has the rest, and loads on the first push. On small screens there is no thread,
+// so the drop hangs from the end of the reading line instead.
+let burst, since = 0, lately = 0, before = 0, armed, finger;
+const ended = () => scrollY + innerHeight >= root.scrollHeight - 2;
+function mouth() {
+const list = $('.toc ul'), bar = $('.toc-mini');
+if (list?.offsetHeight && stops.length) {
+const r = list.getBoundingClientRect();
+return { x: r.left + stops.at(-1)[0], y: r.top + (goal?.[1] ?? stops.at(-1)[2]) };
+}
+const r = bar?.offsetHeight ? bar.getBoundingClientRect() : { right: innerWidth, bottom: 0 };
+return { x: r.right - 28, y: r.bottom };
+}
+function push(by) {
+if (calm.matches || !burst && by <= 0 || $('dialog[open]') || root.classList.contains('nav-open')) return;
+burst ??= import(root.dataset.burst).catch(() => {});
+burst.then(m => m?.push(by, mouth)).catch(() => {});
+}
+addEventListener('scroll', () => { if (!ended()) since = 0; else since ||= performance.now() }, { passive: true });
+addEventListener('wheel', e => {
+if (e.ctrlKey || e.target.closest?.('.tree,.search')) return;
+const by = e.deltaY * [1, 34, innerHeight][e.deltaMode], now = performance.now(), gap = now - lately;
+if (!ended()) armed = false;
+else {
+since ||= now;
+// What is left of a fling that got here does not count: it fades, a new push does not.
+armed ||= gap > 140 || e.momentum === false && now - since > 200 || now - since > 450 && by >= before && by > 20 || by > before * 1.4 + 4;
+if (by < 0) push(by / 900); else if (armed && !e.momentum) push(Math.min(by, 120) / 2600);
+}
+lately = now;
+before = by;
+}, { passive: true });
+addEventListener('touchstart', e => { finger = e.touches.length == 1 && ended() && !e.target.closest('.side,.search') ? e.touches[0].clientY : null }, { passive: true });
+addEventListener('touchmove', e => {
+if (finger == null) return;
+const y = e.touches[0].clientY;
+if (ended() && y != finger) push((finger - y) / 1700);
+finger = y;
+}, { passive: true });
+
 // Clips play while they are in view.
 const clips = new IntersectionObserver(all => {
 for (const { target, isIntersecting } of all) if (isIntersecting) target.play().catch(() => {}); else target.pause();
@@ -227,6 +268,7 @@ d.title = next.title;
 const meta = 'link[rel=canonical],link[rel=alternate],meta[name=description],meta[name^=twitter],meta[property],script[type$=json]';
 for (const e of $$(meta, d.head)) e.remove();
 d.head.append(...$$(meta, next.head));
+burst?.then(m => m?.clear());
 $('.page').replaceWith($('.page', next));
 lens?.remove();
 lens = null;
@@ -359,6 +401,7 @@ const typing = /INPUT|TEXTAREA/.test(d.activeElement.tagName);
 if (e.key == 'k' && (e.metaKey || e.ctrlKey) || e.key == '/' && !typing) { e.preventDefault(); openSearch() }
 else if (e.key == 'Enter' && e.target.matches('.shot img')) enlarge(e.target);
 else if (e.key == 'Escape') { drawer(false); $('.toc-mini')?.removeAttribute('open') }
+else if (/^( |PageDown|ArrowDown|End)$/.test(e.key) && !e.shiftKey && since && !e.target.closest('a,button,input,summary,textarea')) push(.05);
 });
 
 if (/Mac|iP/.test(navigator.platform)) $('.search-box kbd').textContent = '⌘K';

@@ -1,0 +1,34 @@
+namespace burst
+
+// What the page script calls. An export cannot be called from Blood, so each one only
+// passes its arguments on.
+
+@export("burst_swell")
+pub fn export_swell(mut world: [f32], dt: f32) -> f32 {
+    swell(mut world, dt)
+}
+
+@export("burst_open")
+pub fn export_open(mut drops: [Drop], mut world: [f32], mut dice: [u32]) {
+    open(mut drops, mut world, mut dice)
+}
+
+@export("burst_step")
+pub fn export_step(mut drops: [Drop], mut heads: [u32], mut next: [u32], mut marks: [Mark], mut solids: [f32], mut soak: [f32], mut rooms: [f32], mut notes: [f32], mut world: [f32], mut dice: [u32], dt: f32) -> u32 {
+    step(mut drops, mut heads, mut next, mut marks, mut solids, mut soak, mut rooms, mut notes, mut world, mut dice, dt)
+}
+
+@export("burst_furnish")
+pub fn export_furnish(mut room: [f32]) {
+    furnish(mut room)
+}
+
+@export("burst_hear")
+pub fn export_hear(mut ear: [f32], mut dice: [u32], what: f32, pan: f32, size: f32, speed: f32, rate: f32) {
+    hear(mut ear, mut dice, what, pan, size, speed, rate)
+}
+
+@export("burst_render")
+pub fn export_render(mut ear: [f32], mut out: [f32], mut dice: [u32], rate: f32) {
+    render(mut ear, mut out, mut dice, rate)
+}

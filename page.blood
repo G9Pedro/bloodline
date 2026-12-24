@@ -604,6 +604,7 @@ priv fn media(mut r: Render) {
         wrap(mut r.out, "<img src=\"", r.src, "\"")
         wrap(mut r.out, " alt=\"", r.alt, if early { "\" fetchpriority=\"high\"" } else { "\" loading=\"lazy\" decoding=\"async\"" })
     }
+    if !shot.depth.is_empty() { wrap(mut r.out, " data-depth=\"", shot.depth, "\"") }
     if shot.width > 0 { r.out.push_str(" width=\"${shot.width}\" height=\"${shot.height}\"") }
     r.out.push_str(if is_clip(r.src) { "></video>" } else { ">" })
     if !r.figure { return }

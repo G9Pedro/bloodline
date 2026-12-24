@@ -9,10 +9,13 @@ pub struct Shot {
     pub height: u64 = 0
     /// The URL of a clip's still frame, or "".
     pub poster: str = ""
+    /// The URL of a picture's depth map, or "".
+    pub depth: str = ""
 }
 
 /// The images `body` shows, by URL. A clip's still is the file `NAME-poster.webp` (or `.jpg`
-/// or `.png`) beside it, and gives the clip its size.
+/// or `.png`) beside it, and gives the clip its size. A picture's depth map is `NAME-depth.webp`
+/// (or `.png`).
 pub fn read_shots(mut s: Site, file: str, body: str) -> Map<str, Shot> needs { std.sys.Fs } {
     let shots: Map<str, Shot> = Map.new()
     for dest in image_dests(body) {
@@ -31,6 +34,11 @@ pub fn read_shots(mut s: Site, file: str, body: str) -> Map<str, Shot> needs { s
             }
         } else {
             shot = sized(path)
+            for end in ["-depth.webp", "-depth.png"] {
+                if !(std.sys.Fs.exists("${path[..path.rfind(".") ?? path.len()]}$end") ?? false) { continue }
+                shot.depth = "${href[..href.rfind(".") ?? href.len()]}$end"
+                break
+            }
         }
         s.deps.push(path)
         shots.insert(href, shot)

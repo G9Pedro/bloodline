@@ -152,6 +152,10 @@ test "known sizes and stills reach the page; missing public files are errors" {
     let doc = render_page(Place { file: "a.md", base: "/docs/", shots, public: true }, "![Clip](/media/a.webm)\n\n![](/media/gone.png)\n", 1)
     assert doc.html.contains("preload=\"none\" poster=\"/media/a-poster.webp\" aria-label=\"Clip\" width=\"640\" height=\"360\"></video>")
     assert doc.cover == "/media/a-poster.webp"
+    let pictures: Map<str, Shot> = Map.new()
+    pictures.insert("/media/b.webp", Shot { width: 640, height: 360, depth: "/media/b-depth.webp" })
+    let still = render_page(Place { file: "a.md", base: "/docs/", shots: pictures, public: true }, "![Shot](/media/b.webp)\n", 1)
+    assert still.html.contains(" data-depth=\"/media/b-depth.webp\" width=\"640\"")
     let text = issues_text(doc.issues)
     assert text.contains("a.md:3: error: missing file `/media/gone.png`")
     assert text.contains("a.md:3: warning: `/media/gone.png` has no alt text")
