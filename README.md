@@ -125,7 +125,7 @@ Seven blocks, each `:::name` to `:::`, nestable:
 | Block | Does |
 |---|---|
 | `:::tabs` | code blocks as tabs, named by `label` |
-| `:::compare` | code blocks as tabs, open on the last, or images side by side |
+| `:::compare` | code blocks as tabs, with a button to see them side by side, or images side by side |
 | `:::steps` | a numbered list as steps |
 | `:::files` | a nested list as a file tree |
 | `:::cards` | a list of links as cards; text after a link describes it |

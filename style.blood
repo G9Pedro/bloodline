@@ -152,10 +152,17 @@ figcaption~.copy{top:4px}
 .js .tabs{position:relative}
 .js .tabs>.code{position:static}
 .js .tabs .copy{top:4px}
-@media(min-width:768px){.js .tabs figcaption:not(.bare){position:absolute;top:0;right:48px;display:block;max-width:55%;padding:0;border:0;color:var(--fg3);line-height:36px;text-overflow:ellipsis}}
+@media(min-width:768px){.js .tabs figcaption:not(.bare){position:absolute;top:0;right:48px;display:block;max-width:55%;padding:0;border:0;color:var(--fg3);line-height:36px;text-overflow:ellipsis}
+.js .compare figcaption:not(.bare){right:80px}}
 
-// Compared code becomes tabs, open on the last. Without scripts the blocks stack.
+// Compared code becomes tabs, open on the last, with a button that shows the blocks side by
+// side over the page. Without scripts they stack.
 .compare:not(.tabs)>.code+.code{border-top:1px solid var(--line)}
+.js .tabs .beside{right:40px}
+.pair{display:grid;grid-auto-columns:minmax(0,auto);grid-auto-flow:column;gap:1px;min-width:min(94vw,860px);max-width:94vw;overflow:hidden;border:1px solid var(--line);border-radius:8px;background:var(--line);cursor:auto}
+.pair .code{display:flex;flex-direction:column;max-height:calc(100dvh - 112px);margin:0;border:0;border-radius:0}
+.pair pre{flex:1;overflow:auto}
+.lens .icon{position:fixed;top:12px;right:16px}
 .compare:has(>.shot){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:16px;margin:28px 0}
 .prose .compare>.shot{margin:0}
 .details{margin:20px 0;border-block:1px solid var(--line)}
@@ -289,6 +296,7 @@ h1{font-size:28px}
 .tablist button,.code figcaption{height:40px}
 .copy{top:6px;right:4px;width:36px;height:36px}
 figcaption~.copy,.js .tabs .copy{top:2px}
+.js .tabs .beside{display:none}
 .js .tabs figcaption:not(.bare){display:block;height:auto;text-overflow:ellipsis;padding:12px 16px 0;border:0;color:var(--fg3)}
 .filter input{height:44px;font-size:16px}
 .page-foot{margin-top:48px}

@@ -119,20 +119,34 @@ const clips = new IntersectionObserver(all => {
 for (const { target, isIntersecting } of all) if (isIntersecting) target.play().catch(() => {}); else target.pause();
 }, { threshold: .4 });
 
-// Shows an image as large as the window allows. A click or Esc closes it.
+// Shows an image, or compared code side by side, as large as the window allows. Esc or a
+// click closes it, unless the click is on the code.
 let lens;
-function enlarge(img) {
+function zoom(...what) {
 if (!lens) {
 lens = d.createElement('dialog');
 lens.className = 'lens';
-lens.onclick = () => lens.close();
+lens.onclick = e => { if (!e.target.closest('.pair')) lens.close() };
 d.body.append(lens);
 }
+lens.replaceChildren(...what);
+lens.showModal();
+}
+function enlarge(img) {
 const big = new Image(img.naturalWidth, img.naturalHeight);
 big.src = img.currentSrc;
 big.alt = img.alt;
-lens.replaceChildren(big);
-lens.showModal();
+zoom(big);
+}
+function beside(compare) {
+const pair = d.createElement('div'), close = d.createElement('button');
+pair.className = 'pair';
+pair.append(...$$(':scope>figure', compare).map(f => f.cloneNode(true)));
+for (const f of $$('figure', pair)) { f.hidden = false; f.classList.remove('long'); $('.more', f)?.remove() }
+close.className = 'icon';
+close.ariaLabel = 'Close';
+close.innerHTML = icon('', 'M6 6l12 12M18 6 6 18');
+zoom(close, pair);
 }
 
 // Sets up a page: at load, and again after each swap.
@@ -143,7 +157,9 @@ for (const t of $$('.tabs,.compare:has(>.code)')) {
 t.classList.add('tabs');
 const names = $$(':scope>figure', t).map(f => ($('.label', f) || $('figcaption', f))?.textContent || f.dataset.lang);
 t.insertAdjacentHTML('afterbegin', `<div class="tablist" role="tablist">${names.map(n => `<button type="button" role="tab">${html(n)}</button>`).join('')}</div>`);
-tab(t, t.matches('.compare') ? names.length - 1 : 0);
+const compared = t.matches('.compare');
+if (compared) t.insertAdjacentHTML('beforeend', '<button class="copy beside" type="button" data-do="beside" aria-label="Compare side by side" title="Compare side by side">' + icon('', 'M4 5h16v14H4zM12 5v14') + '</button>');
+tab(t, compared ? names.length - 1 : 0);
 }
 for (const f of $$('.filter')) $('input', f).oninput = e => {
 const q = e.target.value.toLowerCase().trim();
@@ -209,6 +225,8 @@ const meta = 'link[rel=canonical],link[rel=alternate],meta[name=description],met
 for (const e of $$(meta, d.head)) e.remove();
 d.head.append(...$$(meta, next.head));
 $('.page').replaceWith($('.page', next));
+lens?.remove();
+lens = null;
 drawer(false);
 mark(here);
 enhance();
@@ -240,6 +258,7 @@ search: () => openSearch(),
 menu: () => drawer(!root.classList.contains('nav-open')),
 side: () => save('bl-side', root.classList.toggle('side-off') ? 'off' : 'on'),
 theme: () => { save('bl-theme', root.dataset.theme = root.dataset.theme == 'light' ? 'dark' : 'light'); wake(true) },
+beside: b => beside(b.parentNode),
 more: b => { b.parentNode.classList.remove('long'); b.remove() },
 copy: b => copy($('pre', b.parentNode).textContent, () => { b.classList.add('ok'); return () => b.classList.remove('ok') }),
 'copy-page': async b => copy(await (await fetch(b.dataset.md)).text(), () => { const was = b.textContent; b.textContent = 'Copied'; return () => { b.textContent = was } }),
