@@ -57,7 +57,7 @@ canvas.style.width = w / scale + 'px';
 canvas.style.height = h / scale + 'px';
 if (pool) e.blood_free(pool.at, pool.size);
 // One block holds the rows, the state, the stops and the pixels.
-const rows = 3 * h, state = 7, size = (rows + state + 3 * stops.length + w * h) * 4, at = e.blood_alloc(size, 16) >>> 0;
+const rows = 3 * h, state = 9, size = (rows + state + 3 * stops.length + w * h) * 4, at = e.blood_alloc(size, 16) >>> 0;
 const set = at + rows * 4, marks = set + state * 4, px = marks + stops.length * 12;
 pool = { e, at, size, w, h, scale, rows, state, set, px, ctx: canvas.getContext('2d') };
 new Float32Array(e.memory.buffer, set, state).fill(0);

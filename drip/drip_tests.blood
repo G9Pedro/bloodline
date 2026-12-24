@@ -28,6 +28,17 @@ test "a moving drop draws out and thins, then gathers where it was sent" {
     assert std.f32.abs(swell_of(s) - FULL) < 0.05
 }
 
+test "a drop running up pulls a tail, then draws it in" {
+    let s = at_rest(10.0, 160.0)
+    let longest: f32 = 0.0
+    for _ in 0..240 {
+        flow(mut s, 10.0, 60.0, 0.016)
+        longest = std.f32.max(longest, s[TAIL] - s[DROP])
+    }
+    assert longest > 15.0
+    assert s[TAIL] - s[DROP] < 0.1
+}
+
 test "the film widens no higher than where it starts" {
     assert at_rest(20.0, 30.0)[NECK] == 20.0
     assert at_rest(20.0, 20.0)[NECK] == 20.0 - LEAST
