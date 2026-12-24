@@ -80,6 +80,8 @@ last = performance.now() - 16;
 awake = requestAnimationFrame(run);
 }
 function run(now) {
+// The next page may have no contents.
+if (!stops.length) return awake = 0;
 const { e, at, w, h, scale, rows, state, set, px, ctx } = pool, dt = calm.matches ? 0 : Math.max(0, now - last) / 1000;
 last = now;
 const motion = e.drip_flow(set, state, stops[0][1], goal, dt);
