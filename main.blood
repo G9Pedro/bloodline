@@ -131,10 +131,9 @@ priv fn find(s: Site, query: str, json: bool) -> u8 needs { std.sys.Stdio } {
     }
     if json {
         say(std.json.encode(found))
-    } else if found.is_empty() {
-        say("no matches")
+        return 0
     }
-    if json { return 0 }
+    if found.is_empty() { say("no matches") }
     for f in found { say("${f.at}  ${f.title}${if f.heading.is_empty() { "" } else { " › ${f.heading}" }}\n    ${f.text}") }
     0
 }

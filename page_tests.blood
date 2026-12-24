@@ -177,3 +177,8 @@ test "picture sizes come from file headers" {
     assert picture_size(jpeg) == .Some((400, 300))
     assert picture_size(b"not a picture, whatever its name says") == .None
 }
+
+test "toml table lines are one color" {
+    let h = render("```toml\n[[deps.a]]\nx = 1\n```\n").html
+    assert h.contains("<span class=\"t\">[[deps.a]]</span>")
+}

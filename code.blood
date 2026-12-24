@@ -139,6 +139,11 @@ pub fn highlight(mut o: std.bytes.Bytes, lang: str, code: str, marks: [u64]) {
         let marked = marks.any { m => m == number }
         if marked { o.push_str("<span class=\"hl\">") }
         syntax.lex_line(mut lexer, line, mut spans)
+        // The shell lexer stands in for TOML, but it splits up `[table]` lines.
+        if lang == "toml" && line.starts_with("[") {
+            wrap(mut o, "<span class=\"t\">", line, "</span>")
+            spans.clear()
+        }
         let open: str = ""
         for span in spans {
             let class = tone_class(span.tone)
