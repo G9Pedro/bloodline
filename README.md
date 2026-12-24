@@ -180,6 +180,9 @@ blood test
 blood build -o bloodline
 ```
 
+`drip_wasm.blood` and `burst_wasm.blood` are built with Blood 0.0.19 and LLVM 21.1.8. With those,
+`drip/build.sh` and `burst/build.sh` write the same files byte for byte.
+
 The code is small on purpose, one job per file:
 
 | File | Job |
@@ -194,3 +197,7 @@ The code is small on purpose, one job per file:
 | `build`, `feed`, `search` | the output files, the Atom feed and `find` |
 | `check` | the problems `check` reports |
 | `serve` | the dev server |
+
+## License
+
+[MIT](LICENSE)
